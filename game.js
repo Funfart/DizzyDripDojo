@@ -3,6 +3,8 @@ import {deal,visibleRows,stackRowRefs,combos,claim,validate,key,COLORS,WILD,wild
 import {availableCards,survivingSeats,recycleClaimed,completeTurn,noteAutomaticState} from './survival.js';
 import {turnPlan,placedCard,mayClaim,baseInProgress} from './turn.js';
 import {REWARDS,careerProgress,loadCareer,saveCareer,matchStats,scoreClaim,settleCareer,equipReward,DEFAULT_POINT_CAP,normalizePointCap,reachedPointCap,assignCapPlacements} from './career.js';
+import {primaryDrawAvailable,primaryActiveSeats,completePrimaryTurn} from './quick.js';
+import {createMusicController} from './music.js';
 import {REVEAL_RATIO,poseFor,stackPoses,visibleCellPoint,COLUMN_CENTERS,ROW_CENTERS,scrollForRange,fitStackWidth} from './layout.js';
 
 const $=id=>document.getElementById(id), back='assets/back.png';
@@ -12,6 +14,10 @@ let cfg={players:4,mode:'easy',gameType:'career',pointCap:DEFAULT_POINT_CAP}, dr
 const nap=(ms)=>new Promise(r=>setTimeout(r,reduced?Math.min(ms,50):ms));
 const modeInfo={easy:['Easy','Auto match','#8dc9a1'],normal:['Normal','Draw to connect','#f4cc49'],hard:['Hard','Sharper AI','#ec6c71']};
 const active=()=>game?.players[game.turn], human=()=>game?.turn===0;
+const depletionMode=()=>cfg.gameType==='depletion';
+const drawAvailable=p=>depletionMode()?primaryDrawAvailable(p):availableCards(p);
+let musicController=null;
+function syncMusic(gesture=false){musicController?.sync({active:!!game&&game.phase!=='over',visible:!document.hidden},gesture)}
 const interactive=()=>game&&!busy&&human()&&cfg.mode!=='easy'&&mayClaim(game.plan,game.phase);
 let careerStorage;
 try{careerStorage=window.localStorage}catch{}
@@ -23,12 +29,12 @@ function persistCareer(){
 }
 function updateCareer(){
  const p=careerProgress(careerProfile.xp),stats=game?.players[0].score;
- $('game-type').textContent=cfg.gameType==='career'?'CAREER':'QUICK PLAY';
+ $('game-type').textContent=cfg.gameType==='career'?'CAREER':depletionMode()?'QUICK PLAY':'POINT RACE';
  $('career-level').textContent='Lvl '+p.level+' · '+p.belt.name;
  $('career-xp-fill').style.width=p.inLevel+'%';
  $('career-xp-label').textContent=number(p.inLevel)+' / 100 XP · '+number(careerProfile.points)+' career pts'+(game&&cfg.gameType==='career'&&!game.careerAward&&stats.xp?' · +'+number(stats.xp)+' pending XP':'');
- $('career-pending').textContent=number(stats?.points||0)+' / '+cfg.pointCap+' pts';
- $('point-target').textContent=number(cfg.pointCap)+' pts to win';
+ $('career-pending').textContent=number(stats?.points||0)+(depletionMode()?' match pts':' / '+cfg.pointCap+' pts');
+ $('point-target').textContent=depletionMode()?'Highest score after all decks are empty':number(cfg.pointCap)+' pts to win';
  if(!$('career-modal').hidden)renderCareerPanel();
 }
 function renderCareerPanel(){
@@ -45,7 +51,7 @@ function renderCareerPanel(){
   (activeRun?'<p class="career-note"><b>Current run:</b> '+number(current.points)+' / '+cfg.pointCap+' pts · '+number(current.xp)+' claim XP pending. Bank your rewards by finishing your run (win, match ends at the point cap, or forfeit through deck exhaustion).</p>':'')+
   '<div class="career-section"><h3>Reward collection <span>'+p.unlocked.length+' / '+REWARDS.length+' unlocked</span></h3><div class="reward-grid">'+tiles+'</div></div>'+
   '<div class="career-section"><h3>Recent matches <span>Last 20</span></h3><div class="career-history">'+(history||'<div class="career-empty">Complete a Career match to start your record.</div>')+'</div></div>'+
-  '<div class="career-section"><h3>How points & XP work</h3><div class="career-rules"><ul><li>+10 match points and +5 XP per physical card successfully claimed, including recycled cards. No extra points or XP for longer character lines.</li><li>First to the chosen point cap wins, or the last player standing wins if opponents forfeit first. Points stop at the cap; excess claimed cards stay in the reserve.</li><li>Finish a Career run: +10 XP. Win: an additional +100 points and +50 XP.</li><li>100 XP per level. Belts and badges are cosmetic; select an earned reward to equip it on your seat.</li></ul>Quick Play shows match points but does not earn career progress. Career points are separate from the match-winning score.</div></div>'+
+  '<div class="career-section"><h3>How points & XP work</h3><div class="career-rules"><ul><li>+10 match points and +5 XP per physical card successfully claimed, including recycled cards. No extra points or XP for longer character lines.</li><li>First to the chosen point cap wins, or the last player standing wins if opponents forfeit first. Points stop at the cap; excess claimed cards stay in the reserve.</li><li>Finish a Career run: +10 XP. Win: an additional +100 points and +50 XP.</li><li>100 XP per level. Belts and badges are cosmetic; select an earned reward to equip it on your seat.</li></ul>Point Race and deck-depletion Quick Play show match points but do not earn career progress. Career points are separate from the match-winning score.</div></div>'+
   '<p class="career-note" id="storage-status">'+(careerPersistent?'Career progress is saved locally in this browser.':'Local storage is unavailable or unreadable. Progress is session-only; existing data is not overwritten.')+'</p>';
 }
 function openCareer(){
@@ -116,10 +122,10 @@ function renderSeats(){
  // Explicit card layers create real-looking deck thickness. Artwork is never altered.
  $('seats').innerHTML=game.players.map((p,i)=>{
   let count=game.phase==='dealing'?game.dealt[i]:p.deck.length;
-  let won=p.won[0],locked=!!p.eliminated,activeSeat=!locked&&game.turn===i&&!['dealing','over'].includes(game.phase),recyclable=!locked&&!count&&p.won.length>0;
+  let won=p.won[0],finished=depletionMode()&&!!p.finished,locked=!!p.eliminated||finished,activeSeat=!locked&&game.turn===i&&!['dealing','over'].includes(game.phase),recyclable=!depletionMode()&&!locked&&!count&&p.won.length>0;
   let deckDepth=Math.min(4,Math.max(0,count-1)),claimDepth=Math.min(3,Math.max(0,p.won.length-1));
   const edges=n=>Array.from({length:n},(_,j)=>'<span class="card-edge" style="--depth:'+(n-j)+'"></span>').join('');
-  return '<div id="seat-'+i+'" class="seat pos-'+i+(activeSeat?' active':'')+(locked?' out':'')+'" data-count="'+cfg.players+'" style="--avatar:'+avatars[i]+';--deck-angle:'+seatAngle(i)+'deg;--claim-angle:'+(-seatAngle(i)*.6)+'deg"><div class="seat-header"><div class="avatar">'+(i===0?(REWARDS.find(r=>r.id===careerProfile.equipped)?.icon||'Y'):names[i][0])+'</div><div><div class="seat-name">'+names[i]+'</div><div class="seat-meta">'+(number(p.score.points)+' pts')+'</div></div><span class="seat-status">'+(locked?'OUT':game.phase==='over'&&game.winner===i?'WIN':game.phase==='over'&&!locked?'#'+p.place:activeSeat?'TURN':recyclable?'REFILL':'')+'</span></div><div class="piles"><button aria-label="'+(i===0?(recyclable?'Shuffle claimed cards and draw':'Draw top card'):'AI deck')+'" class="pile deck-click" data-seat="'+i+'" '+(i!==0||!human()||busy||game.phase!=='ready'||!game.plan.remaining||locked||!availableCards(p)?'disabled':'')+'><span class="pile-card'+(count===0?' empty':'')+'">'+(count?edges(deckDepth)+'<img src="'+back+'" alt="Face-down deck" draggable="false">':recyclable?'↻':'–')+'</span><span class="pile-label"><b>'+count+'</b> Deck</span></button><div class="pile claimed-pile"><span class="pile-card'+(!won?' empty':'')+'">'+(won?edges(claimDepth)+'<img src="'+won.image+'" alt="Face-up claimed card" draggable="false">':'★')+'</span><span class="pile-label"><b>'+p.won.length+'</b> Claimed</span></div></div></div>'
+  return '<div id="seat-'+i+'" class="seat pos-'+i+(activeSeat?' active':'')+(p.eliminated?' out':finished?' finished':'')+'" data-count="'+cfg.players+'" style="--avatar:'+avatars[i]+';--deck-angle:'+seatAngle(i)+'deg;--claim-angle:'+(-seatAngle(i)*.6)+'deg"><div class="seat-header"><div class="avatar">'+(i===0?(REWARDS.find(r=>r.id===careerProfile.equipped)?.icon||'Y'):names[i][0])+'</div><div><div class="seat-name">'+names[i]+'</div><div class="seat-meta">'+(number(p.score.points)+' pts')+'</div></div><span class="seat-status">'+(game.phase==='over'&&game.winner===i?'WIN':p.eliminated?'OUT':game.phase==='over'&&p.place?'#'+p.place:finished?'DONE':activeSeat?'TURN':recyclable?'REFILL':'')+'</span></div><div class="piles"><button aria-label="'+(i===0?(recyclable?'Shuffle claimed cards and draw':'Draw top card'):'AI deck')+'" class="pile deck-click" data-seat="'+i+'" '+(i!==0||!human()||busy||game.phase!=='ready'||!game.plan.remaining||locked||!drawAvailable(p)?'disabled':'')+'><span class="pile-card'+(count===0?' empty':'')+'">'+(count?edges(deckDepth)+'<img src="'+back+'" alt="Face-down deck" draggable="false">':recyclable?'↻':'–')+'</span><span class="pile-label"><b>'+count+'</b> Deck</span></button><div class="pile claimed-pile"><span class="pile-card'+(!won?' empty':'')+'">'+(won?edges(claimDepth)+'<img src="'+won.image+'" alt="Face-up claimed card" draggable="false">':'★')+'</span><span class="pile-label"><b>'+p.won.length+'</b> Claimed</span></div></div></div>'
  }).join('');
  document.querySelectorAll('.deck-click').forEach(b=>b.addEventListener('click',()=>drawCard()));
 }
@@ -190,20 +196,20 @@ function paintPath(){
 function logRender(){
  const sets=game.logs.filter(x=>x.type==='claim').length;
  $('activity-count').textContent=sets+' set'+(sets!==1?'s':'');
- $('log').innerHTML=game.logs.length?game.logs.slice(0,18).map(x=>x.type==='recycle'?'<div class="log-item"><span class="event-icon">↻</span><div><strong>'+names[x.player]+'</strong> shuffled '+x.count+' claimed cards<br><small>New face-down deck</small></div></div>':x.type==='repeat'?'<div class="log-item"><span class="event-icon">↪</span><div><strong>'+names[x.player]+'</strong> ended a repeating bonus streak<br><small>All cards kept · play passes</small></div></div>':x.type==='forfeit'?'<div class="log-item"><span class="event-icon out-icon">×</span><div><strong>'+names[x.player]+'</strong> forfeited<br><small>No cards in deck or reserve</small></div></div>':'<div class="log-item"><i class="rule-pip '+x.color+'"></i><div><strong>'+names[x.player]+'</strong> claimed '+x.count+' card'+(x.count===1?'':'s')+'<br><small>'+x.length+' '+label(x.color)+' match'+(x.wilds?' · '+x.wilds+' wild':'')+' · +'+number(x.points||0)+' pts</small></div></div>').join(''):'<div class="empty-log">The dojo is waiting for its first match.</div>';
+ $('log').innerHTML=game.logs.length?game.logs.slice(0,18).map(x=>x.type==='deck-finished'?'<div class="log-item"><span class="event-icon">✓</span><div><strong>'+names[x.player]+'</strong> finished their primary deck<br><small>Score locked in</small></div></div>':x.type==='recycle'?'<div class="log-item"><span class="event-icon">↻</span><div><strong>'+names[x.player]+'</strong> shuffled '+x.count+' claimed cards<br><small>New face-down deck</small></div></div>':x.type==='repeat'?'<div class="log-item"><span class="event-icon">↪</span><div><strong>'+names[x.player]+'</strong> ended a repeating bonus streak<br><small>All cards kept · play passes</small></div></div>':x.type==='forfeit'?'<div class="log-item"><span class="event-icon out-icon">×</span><div><strong>'+names[x.player]+'</strong> forfeited<br><small>No cards in deck or reserve</small></div></div>':'<div class="log-item"><i class="rule-pip '+x.color+'"></i><div><strong>'+names[x.player]+'</strong> claimed '+x.count+' card'+(x.count===1?'':'s')+'<br><small>'+x.length+' '+label(x.color)+' match'+(x.wilds?' · '+x.wilds+' wild':'')+' · +'+number(x.points||0)+' pts</small></div></div>').join(''):'<div class="empty-log">The dojo is waiting for its first match.</div>';
 }
 function render(){
  if(!game)return;
  let [title,modeDesc,modeDot]=modeInfo[cfg.mode];$('mode-name').textContent=title;$('mode-desc').textContent=modeDesc;$('mode-dot').style.background=modeDot;
- $('round').textContent=survivingSeats(game.players).length+'/'+cfg.players;$('remaining').textContent=game.players.reduce((s,p)=>s+availableCards(p),0)+' cards in decks & reserves';
- renderSeats();renderStack();logRender();updateCareer();
+ $('round').textContent=(depletionMode()?primaryActiveSeats(game.players):survivingSeats(game.players)).length+'/'+cfg.players;$('remaining').textContent=game.players.reduce((s,p)=>s+drawAvailable(p),0)+(depletionMode()?' cards left in primary decks':' cards in decks & reserves');
+ renderSeats();renderStack();logRender();updateCareer();syncMusic();
  let t='',sub='',head='',desc='',step='',button='',enabled=false,phase=game.phase;
- let who=human()?'You':names[game.turn],base=baseInProgress(game.plan),left=game.plan?.remaining||0,needsRecycle=!active().deck.length&&active().won.length>0,available=availableCards(active());
+ let who=human()?'You':names[game.turn],base=baseInProgress(game.plan),left=game.plan?.remaining||0,needsRecycle=!depletionMode()&&!active().deck.length&&active().won.length>0,available=drawAvailable(active());
  if(phase==='dealing'){t='Setting the dojo';sub='Shuffling and dealing';step='GET READY';head='Dealing the cards';desc='Each player receives an equal face-down deck.';button='Dealing…'}
  else if(phase==='opening'){t='Your opening turn';sub='First card to the center';step='OPENING TURN';head='Opening the stack';desc='Your first blind draw establishes the stack.';button='Stacking…'}
- else if(phase==='over'){t='Match complete';sub=game.finishReason==='cap'?'Point target reached':game.winner===0?'You are the last player standing':names[game.winner]+' is the last player standing';step='MATCH COMPLETE';head=game.winner===0?'You won!':names[game.winner]+' wins!';desc=game.finishReason==='cap'?'The first player to '+cfg.pointCap+' points wins.':'All other players have forfeited. Only one player remains.';button='View results';enabled=true}
+ else if(phase==='over'){t='Match complete';sub=game.finishReason==='depletion'?'All primary decks depleted':game.finishReason==='cap'?'Point target reached':game.winner===0?'You are the last player standing':names[game.winner]+' is the last player standing';step='MATCH COMPLETE';head=game.winner===0?'You won!':names[game.winner]+' wins!';desc=game.finishReason==='depletion'?'Final standings are ranked by claimed-card points.':game.finishReason==='cap'?'The first player to '+cfg.pointCap+' points wins.':'All other players have forfeited. Only one player remains.';button='View results';enabled=true}
  else if(phase==='recycling'){t=human()?'Your turn':who+'’s turn';sub='Recycling claimed cards';step='RESHUFFLE';head=human()?'Rebuilding your deck':who+' reshuffles';desc='Claimed cards turn face down and become a new shuffled draw deck.';button='Shuffling…'}
- else if(!human()){t=who+'’s turn';sub=phase==='claiming'?'Claiming a set':base?'Rebuilding • '+left+' card'+(left===1?'':'s')+' left':phase==='held'?'Revealed a card':phase==='review'?'Checking the stack':'Watching the stack';step='AI TURN';head=base?who+' is rebuilding':who+' is playing';desc=base?'The same player places the required cards before checking for a new set.':'Watch the AI draw, stack and claim sets.';button='Please wait…'}
+ else if(!human()){t=who+'’s turn';sub=phase==='claiming'?'Claiming a set':base?'Rebuilding • '+left+' card'+(left===1?'':'s')+' left':phase==='held'?'Revealed a card':phase==='review'?'Checking the stack':'Watching the stack';step='AI TURN';head=base?who+' is rebuilding':who+' is playing';desc=depletionMode()&&game.players[0].finished?'Your deck is finished. Watch the remaining decks play out to determine final standings.':base?'The same player places the required cards before checking for a new set.':'Watch the AI draw, stack and claim sets.';button='Please wait…'}
  else if(phase==='ready'){
   t='Your turn';step='YOUR TURN · DRAW';button=needsRecycle?'Shuffle & draw':'Draw card';enabled=!busy&&left>0&&available>0;
   if(base){sub=(game.plan.kind==='opening'?'Opening':'Rebuild')+' • '+left+' card'+(left===1?'':'s')+' left';step=game.plan.kind==='opening'?'OPENING STACK':'STACK RESET';head=game.plan.kind==='opening'?'Complete the opening':'Rebuild the stack';desc=left===2?'Draw and place two new cards. Then check for another combo.':'Draw and place '+(available===1?'your last available card':'one more card')+' before evaluating the set.';}
@@ -212,8 +218,8 @@ function render(){
  }
  else if(phase==='drawing'){t='Your turn';sub=base?'Rebuilding the stack':'Drawing from your deck';step=base?'STACK RESET · DRAW':'YOUR TURN · DRAW';head='Drawing…';desc='Revealing the top card of your face-down deck.';button='Please wait…'}
  else if(phase==='held'){t='Your turn';sub=base?'Rebuild • '+left+' card'+(left===1?'':'s')+' left':'Card revealed';step=base?'STACK RESET · PLACE':'YOUR TURN · PLACE';head='Stack your card';desc='Drag your card onto the stack, tap it, or use Stack card.';button='Stack card';enabled=!busy}
- else if(phase==='review'){t='Your turn';sub=cfg.mode==='easy'?'Checking for a match':'Find a same-color line';step='CLAIM YOUR SET';head=cfg.mode==='easy'?'Checking matches':'Connect the Driplets';desc=cfg.mode==='easy'?'The dojo checks all visible rows.':available===0?'No cards left. Claim a valid set to stay in the game, or forfeit.':'Connect 3+ in a straight line. Wilds only match their own color.';button=cfg.mode==='easy'?'Matching…':available===0?'Pass & forfeit':'Pass turn';enabled=!busy&&cfg.mode!=='easy'}
- else if(phase==='claiming'){t='Match!';sub='Cards move to your claimed pile';step='SET CLAIMED';head='Nice connection!';desc='Claimed cards become your reserve. Your turn continues.';button='Claiming…'}
+ else if(phase==='review'){t='Your turn';sub=cfg.mode==='easy'?'Checking for a match':'Find a same-color line';step='CLAIM YOUR SET';head=cfg.mode==='easy'?'Checking matches':'Connect the Driplets';desc=cfg.mode==='easy'?'The dojo checks all visible rows.':available===0?(depletionMode()?'Final card! Claim any valid set or finish your deck.':'No cards left. Claim a valid set to stay in the game, or forfeit.'):'Connect 3+ in a straight line. Wilds only match their own color.';button=cfg.mode==='easy'?'Matching…':available===0?(depletionMode()?'Finish deck':'Pass & forfeit'):'Pass turn';enabled=!busy&&cfg.mode!=='easy'}
+ else if(phase==='claiming'){t='Match!';sub='Cards move to your claimed pile';step='SET CLAIMED';head='Nice connection!';desc=depletionMode()?'Claimed cards earn points. Keep playing your primary deck.':'Claimed cards become your reserve. Your turn continues.';button='Claiming…'}
  else {t='Your turn';sub='Card in motion';step='YOUR TURN';head='Stacking…';desc='Watch the new card overlap the stack.';button='Please wait…'}
  if(phase==='ready'&&human()&&needsRecycle){sub='Deck empty · '+active().won.length+' in reserve';desc+=' Shuffle your claimed cards to draw.';}
  $('turn-title').textContent=t;$('turn-subtitle').textContent=sub;$('turn-light').style.background=phase==='over'?'#aaa':human()?'#f5db30':'#80abd5';
@@ -229,7 +235,7 @@ async function startGame(){
  let e=++epoch;clearTimeout(aiTimer);clearTimeout(resultTimer);clearTimeout(toastTimer);$('toast').classList.remove('show');hideClaimPop();cancelHandDrag();document.querySelectorAll('.flight').forEach(x=>x.remove());$('stack').replaceChildren();
  cfg={...draft,pointCap:normalizePointCap(draft.pointCap)};path=[];pointer=false;busy=true;autoStates.clear();
  let decks=deal(cfg.players);
- game={id:globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2),careerAward:null,finishReason:null,players:decks.map(deck=>({deck,won:[],eliminated:false,recycles:0,totalClaimed:0,place:null,score:matchStats()})),stack:[],turn:0,round:1,phase:'dealing',dealt:Array(cfg.players).fill(0),held:null,winner:null,plan:turnPlan(0,decks[0].length,{opening:true}),logs:[]};
+ game={id:globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2),careerAward:null,finishReason:null,players:decks.map(deck=>({deck,won:[],eliminated:false,finished:false,finishOrder:null,recycles:0,totalClaimed:0,place:null,score:matchStats()})),stack:[],turn:0,round:1,phase:'dealing',dealt:Array(cfg.players).fill(0),held:null,winner:null,plan:turnPlan(0,decks[0].length,{opening:true}),logs:[]};
  $('setup-modal').hidden=true;$('result-modal').hidden=true;render();$('stack-scroll').scrollTop=0;
  await nap(240);if(e!==epoch)return;
  let from=physicalRect(document.querySelector('.master-deck'),-6)||centerRect(),targets=game.players.map((_,i)=>deckRect(i)),animations=[];
@@ -245,12 +251,13 @@ async function startGame(){
  game.stack.unshift(first);game.plan=placedCard(game.plan);ping();game.phase='ready';busy=false;render();toast('Place one more card to open the stack!');
 }
 async function drawCard(){
- if(!game||busy||game.phase!=='ready'||!game.plan.remaining||active().eliminated)return;
- if(!availableCards(active())){nextTurn();return}
+ if(!game||busy||game.phase!=='ready'||!game.plan.remaining||active().eliminated||(depletionMode()&&active().finished))return;
+ if(!drawAvailable(active())){nextTurn();return}
  const e=epoch,p=game.turn,player=active();
  busy=true;path=[];
  // Transfer reserve cards only when a draw is required and the current deck is empty.
  if(!player.deck.length){
+  if(depletionMode()){busy=false;nextTurn();return}
   game.phase='recycling';render();
   const from=claimRect(p),target=deckRect(p);
   // Animate a representative fan of the reserve, then shuffle every physical card.
@@ -309,18 +316,18 @@ async function claimSequence(seq,automatic=false){
  let flights=result.won.map(async(c,i)=>{let el=document.querySelector('[data-uid="'+c.uid+'"]');let from=physicalRect(el,poseFor(c.uid,game.stack.findIndex(x=>x.uid===c.uid),dims()).angle)||centerRect(c);await nap(i*80);if(e!==epoch)return;el?.classList.add('lifting');return flight(c.image,from,target,450+i*36,{bend:30+i*7});});
  await Promise.all(flights);if(e!==epoch)return;
  game.players[p].won.unshift(...result.won);game.players[p].totalClaimed+=result.won.length;game.stack=result.remaining;
- const earned=scoreClaim(game.players[p].score,result.won,seq.length,cfg.pointCap);
- const winning=reachedPointCap(game.players[p].score,cfg.pointCap);
+ const earned=scoreClaim(game.players[p].score,result.won,seq.length,depletionMode()?Infinity:cfg.pointCap);
+ const winning=!depletionMode()&&reachedPointCap(game.players[p].score,cfg.pointCap);
  showClaimPop(p,result,earned,winning);
  game.logs.unshift({type:'claim',player:p,color:result.color,count:result.won.length,length:seq.length,wilds:result.wildCount,points:earned.points});
  // The completed claim is committed before the cap is checked. No bonus turn after a win.
  if(winning){finish(p,'cap');return}
- game.plan=turnPlan(game.stack.length,availableCards(active()),{afterClaim:true});
+ game.plan=turnPlan(game.stack.length,drawAvailable(active()),{afterClaim:true});
  path=[];game.phase='ready';busy=true;render();$('stack-scroll').scrollTop=0;
  await nap(440);if(e!==epoch)return;busy=false;render();
  // Only check after a complete successful claim, never partway through a rebuild.
- if(automatic&&noteAutomaticState(autoStates,game)){nextTurn('repeat');return}
- if(!availableCards(active())){await nap(250);if(e===epoch)nextTurn();}
+ if(!depletionMode()&&automatic&&noteAutomaticState(autoStates,game)){nextTurn('repeat');return}
+ if(!drawAvailable(active())){await nap(250);if(e===epoch)nextTurn();}
  else {
   toast(game.plan.kind==='rebuild'?(human()?'Stack cleared! Draw '+game.plan.remaining+' new card'+(game.plan.remaining===1?'':'s')+'.':names[p]+' cleared the stack and rebuilds!'):(human()?'Combo bonus! Draw another card.':names[p]+' earns another draw!'));
   if(!human())scheduleAI();
@@ -331,17 +338,25 @@ function nextTurn(reason='normal'){
  const previous=game.turn;
  if(reason==='repeat')game.logs.unshift({type:'repeat',player:previous});
  path=[];game.held=null;clearTimeout(aiTimer);autoStates.clear();
- const transition=completeTurn(game.players,game.turn);
+ const transition=depletionMode()?completePrimaryTurn(game.players,game.turn):completeTurn(game.players,game.turn);
+ if(depletionMode()){
+  if(transition.finished!==null)game.logs.unshift({type:'deck-finished',player:transition.finished});
+  if(transition.winner!==null){finish(transition.winner,'depletion');return}
+  game.turn=transition.next;game.plan=turnPlan(game.stack.length,drawAvailable(active()));game.phase='ready';render();$('stack-scroll').scrollTop=0;
+  if(transition.finished!==null)toast(names[transition.finished]+' finished their primary deck!');else if(human())toast('Your turn!');
+  if(!drawAvailable(active())){nextTurn();return}
+  if(!human())scheduleAI();return;
+ }
  if(transition.eliminated!==null)game.logs.unshift({type:'forfeit',player:transition.eliminated});
  if(transition.eliminated===0)bankCareer();
  if(transition.winner!==null){finish(transition.winner);return}
  // Normal play continues clockwise, skipping only permanently forfeited seats.
- game.turn=transition.next;game.plan=turnPlan(game.stack.length,availableCards(active()));
+ game.turn=transition.next;game.plan=turnPlan(game.stack.length,drawAvailable(active()));
  game.phase='ready';render();$('stack-scroll').scrollTop=0;
  if(transition.eliminated!==null)toast(transition.eliminated===0&&game.careerAward?'You forfeited · +'+number(game.careerAward.xp)+' career XP':names[transition.eliminated]+' forfeited — no cards left.');
  else if(reason==='repeat')toast(names[previous]+' repeated the same bonus state — play passes.');
  else if(human())toast('Your turn!');
- if(!availableCards(active())){nextTurn();return}
+ if(!drawAvailable(active())){nextTurn();return}
  if(!human())scheduleAI();
 }
 function scheduleAI(){
@@ -353,7 +368,7 @@ function aware(){return cfg.mode!=='normal'||Math.random()<.75}
 async function aiStart(){
  let m=mayClaim(game.plan,'ready')?combos(game.stack)[0]:null;
  if(m&&aware()){await claimSequence(m,true);return}
- if(availableCards(active()))await drawCard();else nextTurn();
+ if(drawAvailable(active()))await drawCard();else nextTurn();
 }
 async function aiReview(){
  if(busy||human()||game.phase!=='review')return;
@@ -363,12 +378,12 @@ async function aiReview(){
 function finish(winner,reason='survival'){
  if(!game||game.phase==='over')return;
  clearTimeout(aiTimer);clearTimeout(resultTimer);if(reason!=='cap')hideClaimPop();game.winner=winner;game.finishReason=reason;game.phase='over';busy=false;path=[];
- if(reason==='cap')assignCapPlacements(game.players,winner);else game.players[winner].place=1;
+ if(reason==='cap')assignCapPlacements(game.players,winner);else if(reason!=='depletion')game.players[winner].place=1;
  game.plan={...game.plan,remaining:0,preclaim:false};bankCareer();render();
  const standings=game.players.map((p,i)=>({i,...p})).sort((a,b)=>a.place-b.place);
  $('result-title').textContent=winner===0?'You won!':names[winner]+' wins!';
- $('result-desc').textContent=reason==='cap'?(winner===0?'You reached ':'The winning player reached ')+cfg.pointCap+' match points first.':(winner===0?'You are the last player standing. All opponents forfeited.':names[winner]+' is the last player standing. All opponents forfeited.');
- $('result-list').innerHTML=standings.map(p=>'<div class="result-row"><span>'+ (p.i===winner?'★ ':'#'+p.place+' ')+names[p.i]+'</span><span class="result-score">'+number(p.score.points)+' pts</span><span>'+ (p.i===winner?'Winner':p.eliminated?'Forfeited':'Finished')+'</span></div>').join('');
+ $('result-desc').textContent=reason==='depletion'?'Every primary deck is empty. Highest claimed-card score wins; tied scores use deck-finish order.':reason==='cap'?(winner===0?'You reached ':'The winning player reached ')+cfg.pointCap+' match points first.':(winner===0?'You are the last player standing. All opponents forfeited.':names[winner]+' is the last player standing. All opponents forfeited.');
+ $('result-list').innerHTML=standings.map(p=>'<div class="result-row"><span>'+ (reason==='depletion'?['','1st','2nd','3rd','4th'][p.place]+' · ':p.i===winner?'★ ':'#'+p.place+' ')+names[p.i]+'</span><span class="result-score">'+number(p.score.points)+' pts</span><span>'+ (p.i===winner?'Winner':p.eliminated?'Forfeited':'Finished')+'</span></div>').join('');
  const award=game.careerAward;
  $('result-career').hidden=!award;
  if(award)$('result-career').innerHTML='<strong>Career rewards '+(careerPersistent?'banked':'earned this session')+'</strong><div>+'+number(award.points)+' points · +'+number(award.xp)+' XP</div><small>'+(award.levels?'Level up! Now Level '+careerProgress(careerProfile.xp).level+'. ':'')+(award.newly.length?'Unlocked: '+award.newly.map(id=>REWARDS.find(r=>r.id===id).name).join(', '):'Your career progress has been updated.')+'</small><button class="career-profile-btn" id="result-profile">View career profile</button>';
@@ -454,8 +469,14 @@ $('primary').onclick=()=>{
 };
 $('claim').onclick=()=>{if(interactive())claimSequence(path.slice(),false)};
 $('clear').onclick=()=>{path=[];paintPath()};
-$('sound').onclick=()=>{sound=!sound;$('sound').innerHTML=(sound?'♫':'♪')+' <span>Sound '+(sound?'on':'off')+'</span>';$('sound').setAttribute('aria-pressed',sound);if(sound)ping()};
-function openSetup(){draft={...cfg};$('point-cap').value=String(cfg.pointCap);document.querySelectorAll('[data-players]').forEach(b=>b.classList.toggle('chosen',+b.dataset.players===draft.players));document.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('chosen',b.dataset.mode===draft.mode));document.querySelectorAll('[data-game-type]').forEach(b=>b.classList.toggle('chosen',b.dataset.gameType===draft.gameType));$('setup-warning').hidden=!(cfg.gameType==='career'&&game&&!game.careerAward&&game.phase!=='over');$('setup-modal').hidden=false}
+musicController=createMusicController($('music-track'),state=>{const b=$('music');b.setAttribute('aria-pressed',String(state.enabled));b.dataset.playing=String(state.playing);const html=(state.enabled?'♫':'♪')+' <span>Music '+(!state.enabled?'off':state.playing?'on':state.active?'ready':'on')+'</span>';if(b.innerHTML!==html)b.innerHTML=html;b.title=state.enabled?(state.playing?'Mute music':'Music enabled; plays during the match after interaction'):'Enable music'});
+$('music').onclick=()=>{const state=musicController.state();if(state.enabled&&!state.unlocked)syncMusic(true);else{musicController.toggle();syncMusic(true)}};
+document.addEventListener('click',e=>{if(!e.target.closest('#music'))syncMusic(true)});
+document.addEventListener('keydown',e=>{if(['Enter',' ','Escape'].includes(e.key)&&!e.repeat&&e.target.id!=='music')syncMusic(true)});
+document.addEventListener('visibilitychange',()=>syncMusic());
+$('sound').onclick=()=>{sound=!sound;$('sound').innerHTML=(sound?'◉':'○')+' <span>SFX '+(sound?'on':'off')+'</span>';$('sound').setAttribute('aria-pressed',sound);if(sound)ping()};
+function refreshModeSetup(){const quick=draft.gameType==='depletion';$('point-cap-section').hidden=quick;$('point-cap').disabled=quick;$('mode-setup-desc').textContent=quick?'Play every original deck, then rank by points. No reserve recycling.':'Reach the point target first, or be the last player standing.';}
+function openSetup(){draft={...cfg};refreshModeSetup();$('point-cap').value=String(cfg.pointCap);document.querySelectorAll('[data-players]').forEach(b=>b.classList.toggle('chosen',+b.dataset.players===draft.players));document.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('chosen',b.dataset.mode===draft.mode));document.querySelectorAll('[data-game-type]').forEach(b=>b.classList.toggle('chosen',b.dataset.gameType===draft.gameType));$('setup-warning').hidden=!(cfg.gameType==='career'&&game&&!game.careerAward&&game.phase!=='over');$('setup-modal').hidden=false}
 $('career').onclick=openCareer;$('career-summary').onclick=openCareer;
 $('career-content').addEventListener('click',e=>{
  const tile=e.target.closest('[data-reward]');
@@ -463,7 +484,7 @@ $('career-content').addEventListener('click',e=>{
  const id=tile.dataset.reward;
  careerProfile=equipReward(careerProfile,careerProfile.equipped===id?null:id);persistCareer();renderCareerPanel();if(game)renderSeats();
 });
-document.querySelectorAll('[data-game-type]').forEach(b=>b.onclick=()=>{draft.gameType=b.dataset.gameType;document.querySelectorAll('[data-game-type]').forEach(x=>x.classList.toggle('chosen',x===b))});
+document.querySelectorAll('[data-game-type]').forEach(b=>b.onclick=()=>{draft.gameType=b.dataset.gameType;refreshModeSetup();document.querySelectorAll('[data-game-type]').forEach(x=>x.classList.toggle('chosen',x===b))});
 $('point-cap').addEventListener('change',e=>draft.pointCap=normalizePointCap(Number(e.target.value)));
 $('new-game').onclick=openSetup;$('help').onclick=()=>$('help-modal').hidden=false;
 $('start').onclick=startGame;$('play-again').onclick=()=>{$('result-modal').hidden=true;openSetup()};$('result-close').onclick=()=>$('result-modal').hidden=true;

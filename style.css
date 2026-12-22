@@ -148,3 +148,14 @@
 @media(prefers-reduced-motion:reduce){.claim-pop.show{animation:none}}
 .point-target{margin-top:7px;font-size:11px;font-weight:800;color:#514a60}
 .cap-select{display:block;width:100%;border:1.5px solid #28262a;border-radius:11px;background:#fffdf8;color:#28262a;font:inherit;font-size:14px;font-weight:750;padding:11px;cursor:pointer}
+
+/* v0.11 • Quick Play and an independently controlled theme. */
+#point-cap-section[hidden]{display:none!important}
+.seat.finished{opacity:.8}.seat.finished .seat-status{background:#e6f0cc;color:#394727;border:1px solid #8aa762}
+.seat.finished .claimed-pile{filter:none;opacity:1}
+.play-options{grid-template-columns:repeat(3,minmax(0,1fr))}
+.play-options button small{font-size:11px;line-height:1.3}
+.music-btn[data-playing="true"]{background:#e9e4ff;border-color:#8175ac}
+@media(max-width:1050px){.header-actions{gap:3px}.header-actions .icon-btn{padding:7px 5px}}
+@media(max-width:760px){.header-actions{gap:2px}.header-actions .icon-btn{padding:6px 5px}.music-btn{min-width:31px}.play-options{grid-template-columns:1fr}.play-options button{padding:8px 10px;text-align:left}}
+@media(max-width:420px){.topbar{padding-inline:7px;gap:4px}.brand{gap:5px}.brand strong{font-size:21px}.brand-stripes{gap:2px;height:29px}.brand-stripes i{width:5px}.header-actions{gap:2px}.header-actions .icon-btn{padding:5px 4px;min-width:27px}.header-actions .new-btn{padding:7px 6px;font-size:11px;white-space:nowrap}}
