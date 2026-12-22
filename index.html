@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f9f6ee">
+<title>Dizzy Drip Dojo • Card Game</title>
+<meta name="description" content="Draw blind. Stack the Driplets. Connect three and claim your set.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+<header class="topbar">
+  <a class="brand" href="#" aria-label="Dizzy Drip Dojo" onclick="return false"><span class="brand-stripes"><i></i><i></i><i></i></span><span><small>DIZZY</small><strong>Drip Dojo</strong></span></a>
+  <div class="header-center"><span class="round-label">ROUND <b id="round">1</b></span><span class="dot"></span><span id="remaining">72 cards remaining</span></div>
+  <div class="header-actions"><button class="icon-btn" id="sound" aria-label="Toggle sound" title="Toggle sound">♫ <span>Sound</span></button><button class="icon-btn" id="help">? <span>How to play</span></button><button class="new-btn" id="new-game">New game</button></div>
+</header>
+<main class="game-shell">
+  <section class="table" aria-label="Game table">
+    <div class="mat-shape shape-one"></div><div class="mat-shape shape-two"></div><div class="mat-shape shape-three"></div><div class="mat-shape shape-four"></div><div class="mat-shape shape-five"></div>
+    <div class="mat-caption"><span class="color-dots"><i></i><i></i><i></i></span> THE DOJO</div>
+    <div class="turn-banner"><span id="turn-light"></span><strong id="turn-title">Setting the dojo</strong><small id="turn-subtitle">Shuffling the deck</small></div>
+    <div id="seats" class="seats"></div>
+    <div class="stack-zone">
+      <div class="stack-title"><span>DRIP STACK</span><b id="stack-count">0 cards</b></div>
+      <div class="stack-scroll" id="stack-scroll" tabindex="0" aria-label="Stack; scroll for older cards">
+        <div id="stack" class="stack"></div>
+      </div>
+      <div class="stack-foot" id="stack-foot">New cards overlap the stack.</div>
+    </div>
+    <div class="toast" id="toast" aria-live="polite"></div>
+    <span class="mat-signature">✦ DRAW • STACK • CLAIM</span>
+  </section>
+  <aside class="sidebar" aria-label="Game controls">
+    <div class="difficulty"><div class="section-label">GAME MODE</div><div class="mode-readout"><span id="mode-dot"></span><strong id="mode-name">Easy</strong><span class="mode-description" id="mode-desc">Auto match</span></div></div>
+    <div class="action-card">
+      <div class="action-heading"><span class="kicker" id="step-label">GET READY</span><h1 id="action-title">Deal the cards</h1><p id="action-desc">Each player receives an equal face-down deck.</p></div>
+      <div class="hand-area" id="hand-area"><div class="hand-placeholder"><span>?</span><small>YOUR DRAW</small></div></div>
+      <div class="controls">
+        <button class="primary" id="primary" disabled>Dealing…</button>
+        <button class="secondary" id="claim" disabled>Claim combo <span id="selected-count"></span></button>
+        <button class="text-button" id="clear" hidden>Clear connection</button>
+      </div>
+      <div class="mini-rules" id="mini-rules"><span><i class="rule-pip R"></i><i class="rule-pip R"></i><i class="rule-pip R"></i></span><div><b>Three or more</b><small>Same color in a straight line.</small></div></div>
+    </div>
+    <div class="activity">
+      <div class="activity-heading"><strong>Match activity</strong><span id="activity-count">0 sets</span></div>
+      <div id="log" class="log" aria-live="polite"><div class="empty-log">The dojo is waiting for its first match.</div></div>
+    </div>
+  </aside>
+</main>
+<footer class="footer"><span>© LazerPixel Studios · Dizzy Drip Dojo</span><span>72-card deck • Playtest v0.1</span></footer>
+</div>
+<div class="modal" id="setup-modal" hidden><div class="modal-panel setup-panel" role="dialog" aria-modal="true" aria-labelledby="setup-title"><button class="close" data-close="setup-modal" aria-label="Close">×</button><div class="modal-brand">DIZZY <b>Drip Dojo</b></div><h2 id="setup-title">Set up your dojo</h2><p>Choose your opponents and how you’ll claim sets.</p><label>PLAYERS</label><div class="choice-group" id="player-choices"><button data-players="2">2 <small>1 AI</small></button><button data-players="3">3 <small>2 AI</small></button><button data-players="4" class="chosen">4 <small>3 AI</small></button></div><label>DIFFICULTY</label><div class="mode-options" id="mode-choices"><button data-mode="easy" class="chosen"><b>Easy</b><small>Auto-detect and claim matches</small></button><button data-mode="normal"><b>Normal</b><small>Draw connections yourself</small></button><button data-mode="hard"><b>Hard</b><small>Manual claims · sharper AI</small></button></div><button class="primary start-button" id="start">Shuffle & deal</button></div></div>
+<div class="modal" id="help-modal" hidden><div class="modal-panel rules-panel" role="dialog" aria-modal="true" aria-labelledby="help-title"><button class="close" data-close="help-modal" aria-label="Close">×</button><h2 id="help-title">How to play</h2><div class="rules-layout"><img src="assets/stack-guide.webp" alt="Original game diagram showing three same-color Driplets across overlapping cards"><div><ol><li>72 cards are shuffled and dealt equally to all players, face down.</li><li>Player one opens the stack with two cards. On each later turn, draw the top card blind, reveal it, then stack it above the previous card.</li><li>Match 3+ visible Driplets of the same color in a straight vertical, horizontal, or diagonal line.</li><li>In Easy mode, sets are automatically claimed. In Normal and Hard, drag across the characters (or tap each in order), then press Claim combo. Only a valid contiguous line scores.</li><li>Claim the involved cards face-up and draw again. Pass if you miss a match; the next player can claim it before drawing.</li><li>When all decks run out, the player with the most claimed cards wins.</li></ol><p class="prototype-note"><strong>Playtest rules:</strong> Each colored wild card represents one center-column Driplet in its printed color. The 72-card mix uses 46 updated face designs plus 26 additional double-row cards. Final card quantities and wild rules are adjustable.</p></div></div></div></div>
+<div class="modal" id="result-modal" hidden><div class="modal-panel results-panel" role="dialog" aria-modal="true" aria-labelledby="result-title"><div class="result-celebration">★</div><p class="kicker">ROUND COMPLETE</p><h2 id="result-title">The dojo has spoken!</h2><p id="result-desc"></p><div id="result-list"></div><button class="primary" id="play-again">Play again</button><button class="text-button" id="result-close">View final table</button></div></div>
+<script type="module" src="game.js"></script>
+</body>
+</html>
