@@ -136,3 +136,15 @@
 @media(max-width:760px){.career-summary>span:first-child{justify-content:space-between}.career-panel{padding:18px}.profile-stats{grid-template-columns:repeat(2,1fr)}.profile-banner{grid-template-columns:49px 1fr}.reward-tile{padding:7px;gap:6px}.reward-icon{width:24px;height:24px}.header-actions{gap:3px}.career-btn{padding:7px 9px}.career-btn span{display:none}.seat-meta{font-size:9px}}
 @media(max-width:400px){.brand{gap:6px}.brand strong{font-size:23px}.header-actions .icon-btn{padding:6px}.seat-meta{font-size:8px}.profile-banner strong{font-size:17px}.reward-grid{grid-template-columns:1fr}}
 @media(max-width:1050px){.seat.out .seat-name::after{content:" ×";color:#ab353f}.seat-header .seat-meta{overflow:hidden;text-overflow:ellipsis}.seat-header>div:nth-child(2){flex:1}}
+
+
+/* v0.10 • one unobtrusive claim celebration, no layout shifts or input capture. */
+.claim-pop{position:absolute;z-index:12;left:50%;top:70px;transform:translateX(-50%);display:flex;align-items:center;gap:9px;padding:9px 13px;border:1.5px solid #28262a;border-radius:15px;box-shadow:0 3px 0 #28262a,0 5px 16px #28262a22;background:#fffdf8;pointer-events:none;max-width:94%;color:#28262a}
+.claim-pop[hidden]{display:none!important}.claim-pop-star{display:grid;place-items:center;flex-shrink:0;width:28px;height:28px;border-radius:50%;border:1px solid #28262a;background:var(--claim-color,#f5db30);font-size:19px}
+.claim-pop strong,.claim-pop small{display:block;white-space:nowrap}.claim-pop strong{font-size:13px;font-weight:900}.claim-pop small{font-size:11px;color:#625b67;font-weight:700;margin-top:1px}
+.claim-pop.show{animation:dojo-claim-pop 1.35s cubic-bezier(.2,.75,.25,1) both}
+@keyframes dojo-claim-pop{0%{opacity:0;transform:translate(-50%,7px) scale(.91)}18%{opacity:1;transform:translate(-50%,0) scale(1.035)}36%,83%{opacity:1;transform:translate(-50%,0) scale(1)}100%{opacity:0;transform:translate(-50%,-4px) scale(.99)}}
+@media(max-width:760px){.claim-pop{top:57px;padding:6px 9px;gap:6px}.claim-pop-star{width:23px;height:23px;font-size:16px}.claim-pop strong{font-size:12px}.claim-pop small{font-size:10px}}
+@media(prefers-reduced-motion:reduce){.claim-pop.show{animation:none}}
+.point-target{margin-top:7px;font-size:11px;font-weight:800;color:#514a60}
+.cap-select{display:block;width:100%;border:1.5px solid #28262a;border-radius:11px;background:#fffdf8;color:#28262a;font:inherit;font-size:14px;font-weight:750;padding:11px;cursor:pointer}

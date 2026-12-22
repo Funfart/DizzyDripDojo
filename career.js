@@ -1,6 +1,11 @@
 // Progression is independent of card ownership, matching rules and survival.
 export const CAREER_KEY='dizzy-drip-dojo-career-v1';
 export const XP_PER_LEVEL=100;
+export const CARD_POINTS=10;
+export const CARD_XP=5;
+export const DEFAULT_POINT_CAP=200;
+export const POINT_CAP_OPTIONS=[100,200,300,500];
+export const normalizePointCap=cap=>POINT_CAP_OPTIONS.includes(cap)?cap:DEFAULT_POINT_CAP;
 export const BELTS=[
  {level:1,name:'White Belt',color:'#ffffff',ink:'#28262a'},
  {level:2,name:'Yellow Belt',color:'#f6df32',ink:'#28262a'},
@@ -24,17 +29,27 @@ export const levelFor=xp=>Math.floor(Math.max(0,xp)/XP_PER_LEVEL)+1;
 export function beltFor(xp){return BELTS.slice().reverse().find(b=>levelFor(xp)>=b.level)||BELTS[0]}
 export function careerProgress(xp){return {level:levelFor(xp),inLevel:xp%XP_PER_LEVEL,next:levelFor(xp)*XP_PER_LEVEL,belt:beltFor(xp)}}
 export const freshCareer=()=>({version:1,xp:0,points:0,matches:0,wins:0,sets:0,cards:0,longest:0,recycles:0,history:[],settled:[],unlocked:[],equipped:null});
-export const matchStats=()=>({points:0,xp:0,sets:0,scoredSets:0,cardIds:[],longest:0,scoredLongest:0});
-export function scoreClaim(stats,won,length){
- // A card can be earned only once per seat per match, regardless of recycling.
- const known=new Set(stats.cardIds),newIds=[];
- for(const c of won){if(!known.has(c.uid)){known.add(c.uid);newIds.push(c.uid)}}
- const extra=Math.max(0,length-3),count=newIds.length;
- const points=count?10*count+5*extra:0,xp=count?5*count+2*extra:0;
+export const matchStats=()=>({points:0,xp:0,sets:0,scoredSets:0,cardIds:[],scoredCards:0,longest:0,scoredLongest:0});
+export function scoreClaim(stats,won,length,cap=DEFAULT_POINT_CAP){
+ // Count each distinct physical card touched by THIS valid claim, never character cells.
+ // Reclaimed reserve cards may score again; a match-winning cap bounds repeat scoring.
+ if(reachedPointCap(stats,cap))return {points:0,xp:0,count:0};
+ const ids=[...new Set(won.map(c=>c.uid))], known=new Set(stats.cardIds);
+ const count=ids.length, points=Math.min(CARD_POINTS*count,Math.max(0,cap-stats.points));
+ const xp=points>0?CARD_XP*count:0;
  stats.points+=points;stats.xp+=xp;stats.sets++;stats.longest=Math.max(stats.longest,length);
- stats.cardIds.push(...newIds);
- if(count){stats.scoredSets++;stats.scoredLongest=Math.max(stats.scoredLongest,length)}
+ stats.cardIds.push(...ids.filter(uid=>!known.has(uid)));
+ if(points>0){stats.scoredCards=(stats.scoredCards||0)+count;stats.scoredSets++;stats.scoredLongest=Math.max(stats.scoredLongest,length)}
  return {points,xp,count};
+}
+export const reachedPointCap=(stats,cap=DEFAULT_POINT_CAP)=>stats.points>=cap;
+// A cap winner finishes first; previously eliminated seats retain their recorded places.
+// Rank remaining survivors by points, then by table-seat order to break a tie.
+export function assignCapPlacements(players,winner){
+ const survivors=players.map((p,i)=>({p,i})).filter(x=>!x.p.eliminated&&x.i!==winner)
+  .sort((a,b)=>b.p.score.points-a.p.score.points||a.i-b.i);
+ players[winner].place=1;
+ survivors.forEach(({p},index)=>p.place=index+2);
 }
 export function careerAward(stats,won){
  return {points:stats.points+(won?100:0),xp:stats.xp+10+(won?50:0)};
@@ -43,8 +58,8 @@ export function settleCareer(profile,result){
  // Only a concluded personal Career run settles, and its ID can never settle twice.
  if(result.gameType!=='career'||!result.id||profile.settled.includes(result.id)||!Number.isInteger(result.place)||result.place<1||result.place>result.players)return {profile,award:null};
  const won=result.place===1,earn=careerAward(result.stats,won),s=result.stats;
- const next={...profile,xp:profile.xp+earn.xp,points:profile.points+earn.points,matches:profile.matches+1,wins:profile.wins+Number(won),sets:profile.sets+s.scoredSets,cards:profile.cards+s.cardIds.length,longest:Math.max(profile.longest,s.scoredLongest),recycles:profile.recycles+result.recycles,
-  settled:[...profile.settled,result.id],history:[{id:result.id,date:result.date,place:result.place,players:result.players,difficulty:result.difficulty,matchPoints:s.points,points:earn.points,xp:earn.xp,sets:s.sets,cards:s.cardIds.length,longest:s.longest,recycles:result.recycles},...profile.history].slice(0,20)};
+ const next={...profile,xp:profile.xp+earn.xp,points:profile.points+earn.points,matches:profile.matches+1,wins:profile.wins+Number(won),sets:profile.sets+s.scoredSets,cards:profile.cards+(s.scoredCards??s.cardIds.length),longest:Math.max(profile.longest,s.scoredLongest),recycles:profile.recycles+result.recycles,
+  settled:[...profile.settled,result.id],history:[{id:result.id,date:result.date,place:result.place,players:result.players,difficulty:result.difficulty,matchPoints:s.points,points:earn.points,xp:earn.xp,sets:s.sets,cards:s.cardIds.length,scoredCards:s.scoredCards??s.cardIds.length,finishReason:result.finishReason||'survival',pointCap:result.pointCap??DEFAULT_POINT_CAP,longest:s.longest,recycles:result.recycles},...profile.history].slice(0,20)};
  const unlocked=REWARDS.filter(r=>r.test(next)).map(r=>r.id);
  const newly=unlocked.filter(id=>!profile.unlocked.includes(id));
  next.unlocked=[...new Set([...profile.unlocked,...unlocked])];
@@ -56,7 +71,7 @@ export function equipReward(profile,id){
 const countFields=['xp','points','matches','wins','sets','cards','longest','recycles'];
 const nonnegative=n=>Number.isSafeInteger(n)&&n>=0;
 const validDate=d=>typeof d==='string'&&Number.isFinite(Date.parse(d));
-function validHistory(h){return h&&typeof h.id==='string'&&validDate(h.date)&&['easy','normal','hard'].includes(h.difficulty)&&[2,3,4].includes(h.players)&&Number.isInteger(h.place)&&h.place>=1&&h.place<=h.players&&['matchPoints','points','xp','sets','cards','longest','recycles'].every(k=>nonnegative(h[k]))}
+function validHistory(h){return h&&typeof h.id==='string'&&validDate(h.date)&&['easy','normal','hard'].includes(h.difficulty)&&[2,3,4].includes(h.players)&&Number.isInteger(h.place)&&h.place>=1&&h.place<=h.players&&['matchPoints','points','xp','sets','cards','longest','recycles'].every(k=>nonnegative(h[k]))&&(h.scoredCards===undefined||nonnegative(h.scoredCards))&&(h.finishReason===undefined||['survival','cap','forfeit'].includes(h.finishReason))&&(h.pointCap===undefined||POINT_CAP_OPTIONS.includes(h.pointCap))}
 function validProfile(p){return p&&p.version===1&&countFields.every(k=>nonnegative(p[k]))&&p.wins<=p.matches&&Array.isArray(p.settled)&&p.settled.every(id=>typeof id==='string')&&new Set(p.settled).size===p.settled.length&&p.settled.length===p.matches&&Array.isArray(p.history)&&p.history.every(h=>validHistory(h)&&p.settled.includes(h.id))&&Array.isArray(p.unlocked)&&p.unlocked.every(id=>REWARDS.some(r=>r.id===id))&&(p.equipped===null||p.unlocked.includes(p.equipped))}
 export function loadCareer(storage){
  try{

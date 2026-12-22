@@ -5,9 +5,9 @@ import {stackRowRefs} from './engine.js';
 export const FIRST_ROW_TOP = .43;
 export const SECOND_ROW_TOP = .64;
 export const REVEAL_RATIO = 1 - FIRST_ROW_TOP + .04;
-// Trio artwork has a single bottom character row. Preserve it, not the spirals.
+// Trio and Wild artwork each expose one bottom matching row. Preserve the row, not decorative spirals.
 export const TRIO_REVEAL_RATIO = 1 - SECOND_ROW_TOP + .04;
-export const revealRatioFor = card => card.kind==='trio' ? TRIO_REVEAL_RATIO : REVEAL_RATIO;
+export const revealRatioFor = card => ['trio','wild'].includes(card.kind) ? TRIO_REVEAL_RATIO : REVEAL_RATIO;
 export const COLUMN_CENTERS = [.196,.497,.799];
 export const ROW_CENTERS = [.567,.783];
 // Keep the newest and next two complete character grids in view where possible.
@@ -28,10 +28,10 @@ export function poseFor(uid,index,{w,h,step},top=index*step) {
 // The offset is determined by the card BELOW, not the incoming card.
 // The preceding card's bottom edge must clear all of the underlying character art.
 export function stackPoses(stack,dims) {
- let trioCount=0;
+ let singleRowCount=0;
  return stack.map((card,index)=>{
-  if(index&&revealRatioFor(card)===TRIO_REVEAL_RATIO)trioCount++;
-  const top=(index-trioCount)*dims.step+trioCount*dims.h*TRIO_REVEAL_RATIO;
+  if(index&&revealRatioFor(card)===TRIO_REVEAL_RATIO)singleRowCount++;
+  const top=(index-singleRowCount)*dims.step+singleRowCount*dims.h*TRIO_REVEAL_RATIO;
   return poseFor(card.uid,index,dims,top);
  });
 }

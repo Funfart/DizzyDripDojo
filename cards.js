@@ -369,7 +369,6 @@ export const CARDS = [
     "id": "wild-blue",
     "image": "assets/wild-blue.png",
     "rows": [
-      "...",
       ".B."
     ],
     "kind": "wild"
@@ -387,7 +386,6 @@ export const CARDS = [
     "id": "wild-red",
     "image": "assets/wild-red.png",
     "rows": [
-      "...",
       ".R."
     ],
     "kind": "wild"
@@ -405,7 +403,6 @@ export const CARDS = [
     "id": "wild-yellow",
     "image": "assets/wild-yellow.png",
     "rows": [
-      "...",
       ".Y."
     ],
     "kind": "wild"
