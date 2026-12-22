@@ -2,16 +2,61 @@ import {CARDS} from './cards.js';
 import {deal,visibleRows,stackRowRefs,combos,claim,validate,key,COLORS,WILD,wildColorFor,cellMatchColor,compatibleCells} from './engine.js';
 import {availableCards,survivingSeats,recycleClaimed,completeTurn,noteAutomaticState} from './survival.js';
 import {turnPlan,placedCard,mayClaim,baseInProgress} from './turn.js';
+import {REWARDS,careerProgress,loadCareer,saveCareer,matchStats,scoreClaim,settleCareer,equipReward} from './career.js';
 import {REVEAL_RATIO,poseFor,stackPoses,visibleCellPoint,COLUMN_CENTERS,ROW_CENTERS,scrollForRange,fitStackWidth} from './layout.js';
 
 const $=id=>document.getElementById(id), back='assets/back.png';
 const names=['You','Blue','Red','Yellow'], avatars=['#e7d831','#80abd5','#ed5d68','#e6d52c'];
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
-let cfg={players:4,mode:'easy'}, draft={...cfg}, game=null, epoch=0, path=[], pointer=false, lastPointer=null, handDrag=null, sound=false, audio, toastTimer, aiTimer, busy=false, autoStates=new Set();
+let cfg={players:4,mode:'easy',gameType:'career'}, draft={...cfg}, game=null, epoch=0, path=[], pointer=false, lastPointer=null, handDrag=null, sound=false, audio, toastTimer, aiTimer, busy=false, autoStates=new Set();
 const nap=(ms)=>new Promise(r=>setTimeout(r,reduced?Math.min(ms,50):ms));
 const modeInfo={easy:['Easy','Auto match','#8dc9a1'],normal:['Normal','Draw to connect','#f4cc49'],hard:['Hard','Sharper AI','#ec6c71']};
 const active=()=>game?.players[game.turn], human=()=>game?.turn===0;
 const interactive=()=>game&&!busy&&human()&&cfg.mode!=='easy'&&mayClaim(game.plan,game.phase);
+let careerStorage;
+try{careerStorage=window.localStorage}catch{}
+let {profile:careerProfile,persistent:careerPersistent}=loadCareer(careerStorage);
+const number=n=>n.toLocaleString();
+function persistCareer(){
+ // Unreadable or unknown profiles are left untouched rather than overwritten.
+ if(careerPersistent)careerPersistent=saveCareer(careerStorage,careerProfile);
+}
+function updateCareer(){
+ const p=careerProgress(careerProfile.xp),stats=game?.players[0].score;
+ $('game-type').textContent=cfg.gameType==='career'?'CAREER':'QUICK PLAY';
+ $('career-level').textContent='Lvl '+p.level+' · '+p.belt.name;
+ $('career-xp-fill').style.width=p.inLevel+'%';
+ $('career-xp-label').textContent=number(p.inLevel)+' / 100 XP · '+number(careerProfile.points)+' career pts'+(game&&cfg.gameType==='career'&&!game.careerAward&&stats.xp?' · +'+number(stats.xp)+' pending XP':'');
+ $('career-pending').textContent=number(stats?.points||0)+' match pts';
+ if(!$('career-modal').hidden)renderCareerPanel();
+}
+function renderCareerPanel(){
+ const p=careerProfile,progress=careerProgress(p.xp),belt=progress.belt;
+ const activeRun=game&&cfg.gameType==='career'&&!game.careerAward&&game.phase!=='over';
+ const current=game?.players[0].score;
+ const history=p.history.map(h=>'<div class="career-history-row"><span><strong>'+(h.place===1?'Victory':'Place '+h.place+' of '+h.players)+' · '+modeInfo[h.difficulty][0]+'</strong><small>'+new Date(h.date).toLocaleDateString()+' · '+h.sets+' sets · '+h.cards+' unique cards</small></span><span>+'+number(h.points)+' pts<br><small>+'+number(h.xp)+' XP</small></span></div>').join('');
+ const tiles=REWARDS.map(r=>{
+  const earned=p.unlocked.includes(r.id),equipped=p.equipped===r.id;
+  return '<button class="reward-tile'+(earned?' unlocked':'')+(equipped?' equipped':'')+'" data-reward="'+r.id+'" '+(earned?'aria-pressed="'+equipped+'"':'disabled')+'><span class="reward-icon">'+(earned?r.icon:'·')+'</span><span><b>'+r.name+'</b><small>'+(equipped?'Equipped · tap to remove':earned?'Unlocked · tap to equip':r.desc)+'</small></span></button>';
+ }).join('');
+ $('career-content').innerHTML='<div class="profile-banner"><div class="belt-medal" style="--belt:'+belt.color+';--belt-ink:'+belt.ink+'">'+progress.level+'</div><div><strong>Level '+progress.level+' · '+belt.name+'</strong><div class="career-xp" role="progressbar" aria-label="XP to next level" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+progress.inLevel+'"><span style="width:'+progress.inLevel+'%"></span></div><small>'+number(p.xp)+' total XP · '+(100-progress.inLevel)+' XP to Level '+(progress.level+1)+'</small></div></div>'+
+  '<div class="profile-stats">'+[['Career pts',p.points],['Matches',p.matches],['Wins',p.wins],['Scored sets',p.sets]].map(([name,value])=>'<div class="profile-stat"><b>'+number(value)+'</b><small>'+name+'</small></div>').join('')+'</div>'+
+  (activeRun?'<p class="career-note"><b>Current run:</b> '+number(current.points)+' pts · '+number(current.xp)+' claim XP pending. Bank your rewards by finishing your run (win or forfeit through deck exhaustion).</p>':'')+
+  '<div class="career-section"><h3>Reward collection <span>'+p.unlocked.length+' / '+REWARDS.length+' unlocked</span></h3><div class="reward-grid">'+tiles+'</div></div>'+
+  '<div class="career-section"><h3>Recent matches <span>Last 20</span></h3><div class="career-history">'+(history||'<div class="career-empty">Complete a Career match to start your record.</div>')+'</div></div>'+
+  '<div class="career-section"><h3>How points & XP work</h3><div class="career-rules"><ul><li>+10 points and +5 XP per newly claimed physical card.</li><li>+5 points and +2 XP per Driplet beyond three, when a set scores at least one new card.</li><li>Each card scores once per player per match. Recycled cards can still be claimed and used normally.</li><li>Finish a Career run: +10 XP. Win: an additional +100 points and +50 XP.</li><li>100 XP per level. Belts and badges are cosmetic; select an earned reward to equip it on your seat.</li></ul>Quick Play shows match points but does not earn career progress. Points never affect survival or the winner.</div></div>'+
+  '<p class="career-note" id="storage-status">'+(careerPersistent?'Career progress is saved locally in this browser.':'Local storage is unavailable or unreadable. Progress is session-only; existing data is not overwritten.')+'</p>';
+}
+function openCareer(){
+ $('career-modal').hidden=false;renderCareerPanel();
+}
+function bankCareer(){
+ const p=game.players[0];
+ if(cfg.gameType!=='career'||game.careerAward||!p.place)return;
+ const result=settleCareer(careerProfile,{id:game.id,gameType:cfg.gameType,place:p.place,players:cfg.players,difficulty:cfg.mode,date:new Date().toISOString(),stats:p.score,recycles:p.recycles});
+ if(!result.award)return;
+ careerProfile=result.profile;game.careerAward=result.award;persistCareer();
+}
 const label=(c)=>c===WILD?'Wild':COLORS[c]||'';
 function ping(type='draw'){
  if(!sound)return; try{audio??=new(window.AudioContext||window.webkitAudioContext)();audio.resume();let o=audio.createOscillator(),g=audio.createGain();o.type='sine';o.frequency.setValueAtTime(type==='claim'?660:440,audio.currentTime);o.frequency.exponentialRampToValueAtTime(type==='claim'?880:310,audio.currentTime+.13);g.gain.setValueAtTime(.08,audio.currentTime);g.gain.exponentialRampToValueAtTime(.001,audio.currentTime+.16);o.connect(g).connect(audio.destination);o.start();o.stop(audio.currentTime+.17)}catch{}
@@ -60,7 +105,7 @@ function renderSeats(){
   let won=p.won[0],locked=!!p.eliminated,activeSeat=!locked&&game.turn===i&&!['dealing','over'].includes(game.phase),recyclable=!locked&&!count&&p.won.length>0;
   let deckDepth=Math.min(4,Math.max(0,count-1)),claimDepth=Math.min(3,Math.max(0,p.won.length-1));
   const edges=n=>Array.from({length:n},(_,j)=>'<span class="card-edge" style="--depth:'+(n-j)+'"></span>').join('');
-  return '<div id="seat-'+i+'" class="seat pos-'+i+(activeSeat?' active':'')+(locked?' out':'')+'" data-count="'+cfg.players+'" style="--avatar:'+avatars[i]+';--deck-angle:'+seatAngle(i)+'deg;--claim-angle:'+(-seatAngle(i)*.6)+'deg"><div class="seat-header"><div class="avatar">'+(i===0?'Y':names[i][0])+'</div><div><div class="seat-name">'+names[i]+'</div><div class="seat-meta">'+(locked?'Forfeited':i===0?'Player 1':'Dojo AI '+i)+'</div></div><span class="seat-status">'+(locked?'OUT':game.phase==='over'&&game.winner===i?'WIN':activeSeat?'TURN':recyclable?'REFILL':'')+'</span></div><div class="piles"><button aria-label="'+(i===0?(recyclable?'Shuffle claimed cards and draw':'Draw top card'):'AI deck')+'" class="pile deck-click" data-seat="'+i+'" '+(i!==0||!human()||busy||game.phase!=='ready'||!game.plan.remaining||locked||!availableCards(p)?'disabled':'')+'><span class="pile-card'+(count===0?' empty':'')+'">'+(count?edges(deckDepth)+'<img src="'+back+'" alt="Face-down deck" draggable="false">':recyclable?'↻':'–')+'</span><span class="pile-label"><b>'+count+'</b> Deck</span></button><div class="pile claimed-pile"><span class="pile-card'+(!won?' empty':'')+'">'+(won?edges(claimDepth)+'<img src="'+won.image+'" alt="Face-up claimed card" draggable="false">':'★')+'</span><span class="pile-label"><b>'+p.won.length+'</b> Claimed</span></div></div></div>'
+  return '<div id="seat-'+i+'" class="seat pos-'+i+(activeSeat?' active':'')+(locked?' out':'')+'" data-count="'+cfg.players+'" style="--avatar:'+avatars[i]+';--deck-angle:'+seatAngle(i)+'deg;--claim-angle:'+(-seatAngle(i)*.6)+'deg"><div class="seat-header"><div class="avatar">'+(i===0?(REWARDS.find(r=>r.id===careerProfile.equipped)?.icon||'Y'):names[i][0])+'</div><div><div class="seat-name">'+names[i]+'</div><div class="seat-meta">'+(number(p.score.points)+' pts')+'</div></div><span class="seat-status">'+(locked?'OUT':game.phase==='over'&&game.winner===i?'WIN':activeSeat?'TURN':recyclable?'REFILL':'')+'</span></div><div class="piles"><button aria-label="'+(i===0?(recyclable?'Shuffle claimed cards and draw':'Draw top card'):'AI deck')+'" class="pile deck-click" data-seat="'+i+'" '+(i!==0||!human()||busy||game.phase!=='ready'||!game.plan.remaining||locked||!availableCards(p)?'disabled':'')+'><span class="pile-card'+(count===0?' empty':'')+'">'+(count?edges(deckDepth)+'<img src="'+back+'" alt="Face-down deck" draggable="false">':recyclable?'↻':'–')+'</span><span class="pile-label"><b>'+count+'</b> Deck</span></button><div class="pile claimed-pile"><span class="pile-card'+(!won?' empty':'')+'">'+(won?edges(claimDepth)+'<img src="'+won.image+'" alt="Face-up claimed card" draggable="false">':'★')+'</span><span class="pile-label"><b>'+p.won.length+'</b> Claimed</span></div></div></div>'
  }).join('');
  document.querySelectorAll('.deck-click').forEach(b=>b.addEventListener('click',()=>drawCard()));
 }
@@ -131,13 +176,13 @@ function paintPath(){
 function logRender(){
  const sets=game.logs.filter(x=>x.type==='claim').length;
  $('activity-count').textContent=sets+' set'+(sets!==1?'s':'');
- $('log').innerHTML=game.logs.length?game.logs.slice(0,18).map(x=>x.type==='recycle'?'<div class="log-item"><span class="event-icon">↻</span><div><strong>'+names[x.player]+'</strong> shuffled '+x.count+' claimed cards<br><small>New face-down deck</small></div></div>':x.type==='repeat'?'<div class="log-item"><span class="event-icon">↪</span><div><strong>'+names[x.player]+'</strong> ended a repeating bonus streak<br><small>All cards kept · play passes</small></div></div>':x.type==='forfeit'?'<div class="log-item"><span class="event-icon out-icon">×</span><div><strong>'+names[x.player]+'</strong> forfeited<br><small>No cards in deck or reserve</small></div></div>':'<div class="log-item"><i class="rule-pip '+x.color+'"></i><div><strong>'+names[x.player]+'</strong> claimed '+x.count+' card'+(x.count===1?'':'s')+'<br><small>'+x.length+' '+label(x.color)+' match'+(x.wilds?' · '+x.wilds+' wild':'')+'</small></div></div>').join(''):'<div class="empty-log">The dojo is waiting for its first match.</div>';
+ $('log').innerHTML=game.logs.length?game.logs.slice(0,18).map(x=>x.type==='recycle'?'<div class="log-item"><span class="event-icon">↻</span><div><strong>'+names[x.player]+'</strong> shuffled '+x.count+' claimed cards<br><small>New face-down deck</small></div></div>':x.type==='repeat'?'<div class="log-item"><span class="event-icon">↪</span><div><strong>'+names[x.player]+'</strong> ended a repeating bonus streak<br><small>All cards kept · play passes</small></div></div>':x.type==='forfeit'?'<div class="log-item"><span class="event-icon out-icon">×</span><div><strong>'+names[x.player]+'</strong> forfeited<br><small>No cards in deck or reserve</small></div></div>':'<div class="log-item"><i class="rule-pip '+x.color+'"></i><div><strong>'+names[x.player]+'</strong> claimed '+x.count+' card'+(x.count===1?'':'s')+'<br><small>'+x.length+' '+label(x.color)+' match'+(x.wilds?' · '+x.wilds+' wild':'')+' · +'+number(x.points||0)+' pts</small></div></div>').join(''):'<div class="empty-log">The dojo is waiting for its first match.</div>';
 }
 function render(){
  if(!game)return;
  let [title,modeDesc,modeDot]=modeInfo[cfg.mode];$('mode-name').textContent=title;$('mode-desc').textContent=modeDesc;$('mode-dot').style.background=modeDot;
  $('round').textContent=survivingSeats(game.players).length+'/'+cfg.players;$('remaining').textContent=game.players.reduce((s,p)=>s+availableCards(p),0)+' cards in decks & reserves';
- renderSeats();renderStack();logRender();
+ renderSeats();renderStack();logRender();updateCareer();
  let t='',sub='',head='',desc='',step='',button='',enabled=false,phase=game.phase;
  let who=human()?'You':names[game.turn],base=baseInProgress(game.plan),left=game.plan?.remaining||0,needsRecycle=!active().deck.length&&active().won.length>0,available=availableCards(active());
  if(phase==='dealing'){t='Setting the dojo';sub='Shuffling and dealing';step='GET READY';head='Dealing the cards';desc='Each player receives an equal face-down deck.';button='Dealing…'}
@@ -170,7 +215,7 @@ async function startGame(){
  let e=++epoch;clearTimeout(aiTimer);clearTimeout(toastTimer);$('toast').classList.remove('show');cancelHandDrag();document.querySelectorAll('.flight').forEach(x=>x.remove());$('stack').replaceChildren();
  cfg={...draft};path=[];pointer=false;busy=true;autoStates.clear();
  let decks=deal(cfg.players);
- game={players:decks.map(deck=>({deck,won:[],eliminated:false,recycles:0,totalClaimed:0,place:null})),stack:[],turn:0,round:1,phase:'dealing',dealt:Array(cfg.players).fill(0),held:null,winner:null,plan:turnPlan(0,decks[0].length,{opening:true}),logs:[]};
+ game={id:globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2),careerAward:null,players:decks.map(deck=>({deck,won:[],eliminated:false,recycles:0,totalClaimed:0,place:null,score:matchStats()})),stack:[],turn:0,round:1,phase:'dealing',dealt:Array(cfg.players).fill(0),held:null,winner:null,plan:turnPlan(0,decks[0].length,{opening:true}),logs:[]};
  $('setup-modal').hidden=true;$('result-modal').hidden=true;render();$('stack-scroll').scrollTop=0;
  await nap(240);if(e!==epoch)return;
  let from=physicalRect(document.querySelector('.master-deck'),-6)||centerRect(),targets=game.players.map((_,i)=>deckRect(i)),animations=[];
@@ -249,7 +294,9 @@ async function claimSequence(seq,automatic=false){
  // Pick up each original physical card in order, then let the survivors settle together.
  let flights=result.won.map(async(c,i)=>{let el=document.querySelector('[data-uid="'+c.uid+'"]');let from=physicalRect(el,poseFor(c.uid,game.stack.findIndex(x=>x.uid===c.uid),dims()).angle)||centerRect(c);await nap(i*80);if(e!==epoch)return;el?.classList.add('lifting');return flight(c.image,from,target,450+i*36,{bend:30+i*7});});
  await Promise.all(flights);if(e!==epoch)return;
- game.players[p].won.unshift(...result.won);game.players[p].totalClaimed+=result.won.length;game.stack=result.remaining;game.logs.unshift({type:'claim',player:p,color:result.color,count:result.won.length,length:seq.length,wilds:result.wildCount});
+ game.players[p].won.unshift(...result.won);game.players[p].totalClaimed+=result.won.length;game.stack=result.remaining;
+ const earned=scoreClaim(game.players[p].score,result.won,seq.length);
+ game.logs.unshift({type:'claim',player:p,color:result.color,count:result.won.length,length:seq.length,wilds:result.wildCount,points:earned.points});
  game.plan=turnPlan(game.stack.length,availableCards(active()),{afterClaim:true});
  path=[];game.phase='ready';busy=true;render();$('stack-scroll').scrollTop=0;
  await nap(440);if(e!==epoch)return;busy=false;render();
@@ -268,11 +315,12 @@ function nextTurn(reason='normal'){
  path=[];game.held=null;clearTimeout(aiTimer);autoStates.clear();
  const transition=completeTurn(game.players,game.turn);
  if(transition.eliminated!==null)game.logs.unshift({type:'forfeit',player:transition.eliminated});
+ if(transition.eliminated===0)bankCareer();
  if(transition.winner!==null){finish(transition.winner);return}
  // Normal play continues clockwise, skipping only permanently forfeited seats.
  game.turn=transition.next;game.plan=turnPlan(game.stack.length,availableCards(active()));
  game.phase='ready';render();$('stack-scroll').scrollTop=0;
- if(transition.eliminated!==null)toast(names[transition.eliminated]+' forfeited — no cards left.');
+ if(transition.eliminated!==null)toast(transition.eliminated===0&&game.careerAward?'You forfeited · +'+number(game.careerAward.xp)+' career XP':names[transition.eliminated]+' forfeited — no cards left.');
  else if(reason==='repeat')toast(names[previous]+' repeated the same bonus state — play passes.');
  else if(human())toast('Your turn!');
  if(!availableCards(active())){nextTurn();return}
@@ -295,11 +343,16 @@ async function aiReview(){
  if(m&&aware())await claimSequence(m,true);else nextTurn();
 }
 function finish(winner){
- clearTimeout(aiTimer);game.winner=winner;game.phase='over';busy=false;path=[];game.players[winner].place=1;render();
+ clearTimeout(aiTimer);game.winner=winner;game.phase='over';busy=false;path=[];game.players[winner].place=1;bankCareer();render();
  const standings=game.players.map((p,i)=>({i,...p})).sort((a,b)=>a.place-b.place);
  $('result-title').textContent=winner===0?'You won!':names[winner]+' wins!';
  $('result-desc').textContent=winner===0?'You are the last player standing. All opponents forfeited.':names[winner]+' is the last player standing. All opponents forfeited.';
- $('result-list').innerHTML=standings.map(p=>'<div class="result-row"><span>'+ (p.i===winner?'★ ':'#'+p.place+' ')+names[p.i]+'</span><span>'+ (p.i===winner?'Winner':'Forfeited')+'</span></div>').join('');
+ $('result-list').innerHTML=standings.map(p=>'<div class="result-row"><span>'+ (p.i===winner?'★ ':'#'+p.place+' ')+names[p.i]+'</span><span class="result-score">'+number(p.score.points)+' pts</span><span>'+ (p.i===winner?'Winner':'Forfeited')+'</span></div>').join('');
+ const award=game.careerAward;
+ $('result-career').hidden=!award;
+ if(award)$('result-career').innerHTML='<strong>Career rewards '+(careerPersistent?'banked':'earned this session')+'</strong><div>+'+number(award.points)+' points · +'+number(award.xp)+' XP</div><small>'+(award.levels?'Level up! Now Level '+careerProgress(careerProfile.xp).level+'. ':'')+(award.newly.length?'Unlocked: '+award.newly.map(id=>REWARDS.find(r=>r.id===id).name).join(', '):'Your career progress has been updated.')+'</small><button class="career-profile-btn" id="result-profile">View career profile</button>';
+ if(award)$('result-profile').onclick=()=>{$('result-modal').hidden=true;openCareer()};
+ $('career-modal').hidden=true;
  $('result-modal').hidden=false;
 }
 function selectCell(r,c,drag=false){
@@ -379,13 +432,21 @@ $('primary').onclick=()=>{
 $('claim').onclick=()=>{if(interactive())claimSequence(path.slice(),false)};
 $('clear').onclick=()=>{path=[];paintPath()};
 $('sound').onclick=()=>{sound=!sound;$('sound').innerHTML=(sound?'♫':'♪')+' <span>Sound '+(sound?'on':'off')+'</span>';$('sound').setAttribute('aria-pressed',sound);if(sound)ping()};
-function openSetup(){draft={...cfg};document.querySelectorAll('[data-players]').forEach(b=>b.classList.toggle('chosen',+b.dataset.players===draft.players));document.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('chosen',b.dataset.mode===draft.mode));$('setup-modal').hidden=false}
+function openSetup(){draft={...cfg};document.querySelectorAll('[data-players]').forEach(b=>b.classList.toggle('chosen',+b.dataset.players===draft.players));document.querySelectorAll('[data-mode]').forEach(b=>b.classList.toggle('chosen',b.dataset.mode===draft.mode));document.querySelectorAll('[data-game-type]').forEach(b=>b.classList.toggle('chosen',b.dataset.gameType===draft.gameType));$('setup-warning').hidden=!(cfg.gameType==='career'&&game&&!game.careerAward&&game.phase!=='over');$('setup-modal').hidden=false}
+$('career').onclick=openCareer;$('career-summary').onclick=openCareer;
+$('career-content').addEventListener('click',e=>{
+ const tile=e.target.closest('[data-reward]');
+ if(!tile||tile.disabled)return;
+ const id=tile.dataset.reward;
+ careerProfile=equipReward(careerProfile,careerProfile.equipped===id?null:id);persistCareer();renderCareerPanel();if(game)renderSeats();
+});
+document.querySelectorAll('[data-game-type]').forEach(b=>b.onclick=()=>{draft.gameType=b.dataset.gameType;document.querySelectorAll('[data-game-type]').forEach(x=>x.classList.toggle('chosen',x===b))});
 $('new-game').onclick=openSetup;$('help').onclick=()=>$('help-modal').hidden=false;
 $('start').onclick=startGame;$('play-again').onclick=()=>{$('result-modal').hidden=true;openSetup()};$('result-close').onclick=()=>$('result-modal').hidden=true;
 document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>$(b.dataset.close).hidden=true);
 document.querySelectorAll('[data-players]').forEach(b=>b.onclick=()=>{draft.players=+b.dataset.players;document.querySelectorAll('[data-players]').forEach(x=>x.classList.toggle('chosen',x===b))});
 document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{draft.mode=b.dataset.mode;document.querySelectorAll('[data-mode]').forEach(x=>x.classList.toggle('chosen',x===b))});
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){for(let id of ['help-modal','setup-modal','result-modal'])if(!$(id).hidden){$(id).hidden=true;return}}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){for(let id of ['career-modal','help-modal','setup-modal','result-modal'])if(!$(id).hidden){$(id).hidden=true;return}}});
 window.addEventListener('resize',()=>{cancelHandDrag();if(game)renderStack()});
 for(let c of CARDS){let i=new Image();i.src=c.image}
 startGame();
