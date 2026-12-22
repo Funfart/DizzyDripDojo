@@ -114,3 +114,11 @@
 /* v0.5: fixed-height guidance keeps measured card registration stable through turn changes. */
 .stack-foot{min-height:42px;display:flex;align-items:center;justify-content:center;flex-shrink:0;text-align:center}
 .stack-card{border:1px solid #777078}
+
+/* v0.7 survival status */
+.seat.out{opacity:.57;filter:saturate(.35)}
+.seat.out .seat-status{background:#383439;color:#fff}
+.seat .deck-click .pile-card.empty{font-size:24px}
+.event-icon{display:grid;place-items:center;flex:none;width:22px;height:22px;border-radius:50%;background:#e3ddff;color:#493d8a;font-weight:900;font-size:16px}
+.event-icon.out-icon{background:#f5d4d4;color:#8e353e}
+@media(max-width:760px){.seat-status{font-size:8px;padding:2px 3px}.seat .deck-click .pile-card.empty{font-size:16px}}
