@@ -13,14 +13,16 @@ export function deal(n,rng=Math.random) {
   deck.forEach((c,i)=>players[i%n].push(c));
   return players;
 }
-// Stack order is newest first. The newest card shows both rows; older cards expose only their bottom row.
-// A wild occupies a single physical row, selectable at any column, not three separate characters.
+// Stack order is newest first. Every printed 2×3 character grid stays exposed.
+// A wild is a single flexible match row, not six separate characters.
 export const WILD='W';
+export function stackRowRefs(stack) {
+  return stack.flatMap((card,index)=>card.kind==='wild'
+    ?[{index,cardRow:1,uid:card.uid,colors:'WWW'}]
+    :[0,1].map(cardRow=>({index,cardRow,uid:card.uid,colors:card.rows[cardRow]})));
+}
 export function visibleRows(stack) {
-  if(!stack.length)return [];
-  const row=(card,r)=>card.kind==='wild'?(r===0?'...':'WWW'):card.rows[r];
-  return [row(stack[0],0),row(stack[0],1),...stack.slice(1).map(c=>row(c,1))]
-    .map((str,r)=>[...str].map((color,c)=>({r,c,color,uid:stack[Math.max(0,r-1)].uid})));
+  return stackRowRefs(stack).map(({uid,colors},r)=>[...colors].map((color,c)=>({r,c,color,uid})));
 }
 const directions=[[1,0],[0,1],[1,1],[1,-1]];
 export const key=cell=>cell.r+':'+cell.c;

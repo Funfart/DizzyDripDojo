@@ -1,7 +1,7 @@
 import {CARDS} from './cards.js';
-import {deal,visibleRows,combos,claim,validate,key,COLORS,WILD,compatibleCells} from './engine.js';
+import {deal,visibleRows,stackRowRefs,combos,claim,validate,key,COLORS,WILD,compatibleCells} from './engine.js';
 import {turnPlan,placedCard,mayClaim,baseInProgress} from './turn.js';
-import {REVEAL_RATIO,poseFor,visibleCellPoint,COLUMN_CENTERS,ROW_CENTERS,scrollForRange} from './layout.js';
+import {REVEAL_RATIO,poseFor,visibleCellPoint,COLUMN_CENTERS,ROW_CENTERS,scrollForRange,fitStackWidth} from './layout.js';
 
 const $=id=>document.getElementById(id), back='assets/back.png';
 const names=['You','Blue','Red','Yellow'], avatars=['#e7d831','#80abd5','#ed5d68','#e6d52c'];
@@ -63,15 +63,27 @@ function renderSeats(){
  }).join('');
  document.querySelectorAll('.deck-click').forEach(b=>b.addEventListener('click',()=>drawCard()));
 }
-function dims(){let s=getComputedStyle(document.documentElement),w=parseFloat(s.getPropertyValue('--card-w')),h=w*1125/825;return {w,h,step:h*REVEAL_RATIO}}
-function cellPos(c){return visibleCellPoint(game.stack,c,dims());}
+let renderedDims=null, renderedRowRefs=[];
+function measureDims(){
+ const preferred=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--card-w'));
+ const scroll=$('stack-scroll'),s=getComputedStyle(scroll);
+ const horizontal=parseFloat(s.paddingLeft)+parseFloat(s.paddingRight);
+ const vertical=parseFloat(s.paddingTop)+parseFloat(s.paddingBottom);
+ // Reserve a few pixels for the slight settled rotation and card shadows.
+ const w=fitStackWidth(preferred,scroll.clientHeight-vertical-12,scroll.clientWidth-horizontal-16),h=w*1125/825;
+ return {w,h,step:h*REVEAL_RATIO};
+}
+function dims(){return renderedDims||measureDims()}
+function cellPos(c){return visibleCellPoint(game.stack,c,dims(),renderedRowRefs);}
+
 function createStackCard(c){
  const el=document.createElement('div');el.className='stack-card';el.dataset.uid=c.uid;
  el.innerHTML='<img src="'+c.image+'" alt="'+(c.kind==='wild'?'Wild card, any matching color':c.rows.join(' / ')+' Driplets')+'" draggable="false">'+(c.kind==='wild'?COLUMN_CENTERS.map(x=>'<div class="wild-token W" style="left:'+(x*100)+'%;top:'+(ROW_CENTERS[1]*100)+'%">W</div>').join(''):'');
  return el;
 }
 function renderStack(){
- const stack=$('stack'),d=dims(),cards=game.stack,offset=game.phase==='placing'?1:0;
+ const stack=$('stack'),d=renderedDims=measureDims(),cards=game.stack,offset=game.phase==='placing'?1:0;
+ renderedRowRefs=stackRowRefs(cards);
  $('stack-count').textContent=cards.length+' card'+(cards.length!==1?'s':'');
  stack.style.height=d.h+d.step*Math.max(0,cards.length-1+offset)+'px';
  stack.style.setProperty('--stack-w',d.w+'px');stack.style.setProperty('--stack-h',d.h+'px');
@@ -145,7 +157,7 @@ function render(){
  const holdable=game.held&&human()&&phase==='held'&&!busy;
  $('hand-area').innerHTML=game.held?'<button class="hand-card'+(phase==='placing'?' in-flight':'')+'" aria-label="Place revealed card on stack" '+(!holdable?'disabled':'')+'><img class="hand-img" src="'+game.held.image+'" alt="Revealed card" draggable="false"></button><div class="hand-info"><b>'+who+' drew</b>'+(game.held.kind==='wild'?'Wild · matches any color':holdable?'Drag to stack or tap card':'Ready to stack')+'</div>':'<div class="hand-placeholder"><span>?</span><small>YOUR DRAW</small></div>';
  $('hand-area').classList.toggle('can-stack',!!holdable);
- $('stack-foot').textContent=base?'Place '+left+' more card'+(left===1?'':'s')+' before checking the set.':game.stack.length>5?'Scroll the stack to see older Driplets.':cfg.mode==='easy'?'Automatic matches across visible Driplets.':'Drag or tap connected Driplets to claim.';
+ $('stack-foot').textContent=base?'Place '+left+' more card'+(left===1?'':'s')+' before checking the set.':game.stack.length>3?'Scroll for both rows of older cards.':cfg.mode==='easy'?'Automatic matches across visible Driplets.':'Drag or tap connected Driplets to claim.';
  paintPath();
 }
 async function startGame(){

@@ -110,3 +110,7 @@
 /* v0.4: keep browser scroll anchoring from moving the newest card offscreen during stack shifts. */
 .stack-scroll{overflow-anchor:none}
 .stack-card{overflow:hidden}
+
+/* v0.5: fixed-height guidance keeps measured card registration stable through turn changes. */
+.stack-foot{min-height:42px;display:flex;align-items:center;justify-content:center;flex-shrink:0;text-align:center}
+.stack-card{border:1px solid #777078}

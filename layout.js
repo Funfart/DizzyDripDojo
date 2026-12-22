@@ -1,11 +1,20 @@
-// Visual geometry only. Never participates in card or match rules.
-// The supplied 825 × 1125 faces place the second row's head tips near 65%
-// of the card height. Reserve a conservative full-row zone from 64% down,
-// plus 4% of card height above it for the edge, rotation and shadow.
+import {stackRowRefs} from './engine.js';
+// With the supplied 825 × 1125 assets, the upper character heads begin
+// near 44% of card height. Protect both rows, from 43% downward, and
+// keep a 4%-height buffer for card edges and shadows.
+export const FIRST_ROW_TOP = .43;
 export const SECOND_ROW_TOP = .64;
-export const REVEAL_RATIO = 1 - SECOND_ROW_TOP + .04;
+export const REVEAL_RATIO = 1 - FIRST_ROW_TOP + .04;
 export const COLUMN_CENTERS = [.196,.497,.799];
 export const ROW_CENTERS = [.567,.783];
+// Keep the newest and next two complete character grids in view where possible.
+// The long stack continues to scroll rather than shrinking indefinitely.
+export function fitStackWidth(preferred,availableHeight,availableWidth) {
+ const max=Math.max(1,Math.min(preferred,availableWidth));
+ const min=Math.min(132,max);
+ const fit=availableHeight/(1125/825*(1+2*REVEAL_RATIO));
+ return Math.max(min,Math.min(max,Math.floor(fit)));
+}
 // Keep slight paper variation while registering the three columns tightly.
 // Moving cards still use the animated flight and slide transitions.
 export function poseFor(uid,index,{w,h,step}) {
@@ -17,10 +26,10 @@ export function pointOnCard(pose,xFraction,yFraction) {
  const {left,top,angle,w,h}=pose,a=angle*Math.PI/180,x=(xFraction-.5)*w,y=(yFraction-.5)*h;
  return {x:left+w/2+x*Math.cos(a)-y*Math.sin(a),y:top+h/2+x*Math.sin(a)+y*Math.cos(a)};
 }
-export function visibleCellPoint(stack,cell,dims) {
- const index=Math.max(0,cell.r-1);
- if(!stack[index]||cell.c<0||cell.c>2)return null;
- return pointOnCard(poseFor(stack[index].uid,index,dims),COLUMN_CENTERS[cell.c],ROW_CENTERS[cell.r===0?0:1]);
+export function visibleCellPoint(stack,cell,dims,refs=stackRowRefs(stack)) {
+ const ref=refs[cell.r];
+ if(!ref||!stack[ref.index]||cell.c<0||cell.c>2)return null;
+ return pointOnCard(poseFor(ref.uid,ref.index,dims),COLUMN_CENTERS[cell.c],ROW_CENTERS[ref.cardRow]);
 }
 // Only move the scroll viewport if the selected artwork is actually outside it.
 // This keeps the newest card (including its first row and title) in view whenever possible.
