@@ -13,23 +13,43 @@ export function deal(n,rng=Math.random) {
   deck.forEach((c,i)=>players[i%n].push(c));
   return players;
 }
-// Stack order is newest first. The newest card shows both rows; every older card shows only its bottom row.
+// Stack order is newest first. The newest card shows both rows; older cards expose only their bottom row.
+// A wild occupies a single physical row, selectable at any column, not three separate characters.
+export const WILD='W';
 export function visibleRows(stack) {
   if(!stack.length)return [];
-  return [stack[0].rows[0],stack[0].rows[1],...stack.slice(1).map(c=>c.rows[1])].map((str,r)=>[...str].map((color,c)=>({r,c,color,uid:stack[Math.max(0,r-1)].uid})));
+  const row=(card,r)=>card.kind==='wild'?(r===0?'...':'WWW'):card.rows[r];
+  return [row(stack[0],0),row(stack[0],1),...stack.slice(1).map(c=>row(c,1))]
+    .map((str,r)=>[...str].map((color,c)=>({r,c,color,uid:stack[Math.max(0,r-1)].uid})));
 }
 const directions=[[1,0],[0,1],[1,1],[1,-1]];
 export const key=cell=>cell.r+':'+cell.c;
+const natural=cell=>cell.color!==WILD;
+const realColor=cell=>Object.hasOwn(COLORS,cell.color);
+const matches=(cell,color)=>cell&&(cell.color===color||cell.color===WILD);
+// Partial paths are allowed to start on a wild, but may never mix actual colors or reuse a wild card.
+export function compatibleCells(cells){
+  if(!cells.length||cells.some(c=>!c||(!realColor(c)&&c.color!==WILD)))return false;
+  const real=cells.filter(natural),wilds=cells.filter(c=>c.color===WILD);
+  return new Set(real.map(c=>c.color)).size<=1&&new Set(wilds.map(c=>c.uid)).size===wilds.length;
+}
+// A wildcard can fill a missing position only when at least two genuine Driplets match.
+export function comboColor(cells){
+  if(cells.length<3||!compatibleCells(cells))return null;
+  const real=cells.filter(natural);
+  return real.length>=2?real[0].color:null;
+}
 export function combos(stack) {
   const rows=visibleRows(stack),at=(r,c)=>rows[r]?.[c];
   let found=[];
   for(let r=0;r<rows.length;r++)for(let c=0;c<3;c++){
     const start=at(r,c);if(start.color==='.')continue;
-    for(const [dr,dc] of directions){
-      if(at(r-dr,c-dc)?.color===start.color)continue;
+    // Enumerate the real target color for wilds. Same maximal-run and tie ordering as ordinary streaks.
+    for(const [dr,dc] of directions)for(const color of Object.keys(COLORS)){
+      if(!matches(start,color)||matches(at(r-dr,c-dc),color))continue;
       let path=[start],i=1;
-      while(at(r+i*dr,c+i*dc)?.color===start.color){path.push(at(r+i*dr,c+i*dc));i++;}
-      if(path.length>=3)found.push(path);
+      while(matches(at(r+i*dr,c+i*dc),color)){path.push(at(r+i*dr,c+i*dc));i++;}
+      if(comboColor(path)===color)found.push(path);
     }
   }
   return found.sort((a,b)=>b.length-a.length||new Set(b.map(x=>x.uid)).size-new Set(a.map(x=>x.uid)).size);
@@ -37,13 +57,13 @@ export function combos(stack) {
 export function validate(stack,path) {
   if(path.length<3)return false;
   const rows=visibleRows(stack),cells=path.map(p=>rows[p.r]?.[p.c]);
-  if(cells.some(c=>!c||c.color==='.')||new Set(cells.map(key)).size!==cells.length||cells.some(c=>c.color!==cells[0].color))return false;
+  if(cells.some(c=>!c)||new Set(cells.map(key)).size!==cells.length||!comboColor(cells))return false;
   const dr=cells[1].r-cells[0].r,dc=cells[1].c-cells[0].c;
   return (dr!==0||dc!==0)&&Math.abs(dr)<=1&&Math.abs(dc)<=1&&cells.every((c,i)=>i===0||c.r-cells[i-1].r===dr&&c.c-cells[i-1].c===dc);
 }
 export function claim(stack,path) {
   if(!validate(stack,path))return null;
-  const rows=visibleRows(stack);
-  const ids=new Set(path.map(p=>rows[p.r][p.c].uid));
-  return {won:stack.filter(c=>ids.has(c.uid)),remaining:stack.filter(c=>!ids.has(c.uid)),color:rows[path[0].r][path[0].c].color};
+  const rows=visibleRows(stack),cells=path.map(p=>rows[p.r][p.c]);
+  const ids=new Set(cells.map(c=>c.uid));
+  return {won:stack.filter(c=>ids.has(c.uid)),remaining:stack.filter(c=>!ids.has(c.uid)),color:comboColor(cells),wildCount:cells.filter(c=>c.color===WILD).length};
 }

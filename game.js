@@ -1,54 +1,105 @@
 import {CARDS} from './cards.js';
-import {deal,visibleRows,combos,claim,validate,key,COLORS} from './engine.js';
+import {deal,visibleRows,combos,claim,validate,key,COLORS,WILD,compatibleCells} from './engine.js';
+import {turnPlan,placedCard,mayClaim,baseInProgress} from './turn.js';
+import {REVEAL_RATIO,poseFor,visibleCellPoint} from './layout.js';
 
 const $=id=>document.getElementById(id), back='assets/back.png';
 const names=['You','Blue','Red','Yellow'], avatars=['#e7d831','#80abd5','#ed5d68','#e6d52c'];
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
-let cfg={players:4,mode:'easy'}, draft={...cfg}, game=null, epoch=0, path=[], pointer=false, moved=false, sound=false, audio, toastTimer, aiTimer, busy=false;
+let cfg={players:4,mode:'easy'}, draft={...cfg}, game=null, epoch=0, path=[], pointer=false, lastPointer=null, handDrag=null, sound=false, audio, toastTimer, aiTimer, busy=false;
 const nap=(ms)=>new Promise(r=>setTimeout(r,reduced?Math.min(ms,50):ms));
 const modeInfo={easy:['Easy','Auto match','#8dc9a1'],normal:['Normal','Draw to connect','#f4cc49'],hard:['Hard','Sharper AI','#ec6c71']};
 const active=()=>game?.players[game.turn], human=()=>game?.turn===0;
-const interactive=()=>game&&!busy&&human()&&cfg.mode!=='easy'&&['ready','review'].includes(game.phase);
-const label=(c)=>COLORS[c]||'';
+const interactive=()=>game&&!busy&&human()&&cfg.mode!=='easy'&&mayClaim(game.plan,game.phase);
+const label=(c)=>c===WILD?'Wild':COLORS[c]||'';
 function ping(type='draw'){
  if(!sound)return; try{audio??=new(window.AudioContext||window.webkitAudioContext)();audio.resume();let o=audio.createOscillator(),g=audio.createGain();o.type='sine';o.frequency.setValueAtTime(type==='claim'?660:440,audio.currentTime);o.frequency.exponentialRampToValueAtTime(type==='claim'?880:310,audio.currentTime+.13);g.gain.setValueAtTime(.08,audio.currentTime);g.gain.exponentialRampToValueAtTime(.001,audio.currentTime+.16);o.connect(g).connect(audio.destination);o.start();o.stop(audio.currentTime+.17)}catch{}
 }
 function toast(msg){clearTimeout(toastTimer);$('toast').textContent=msg;$('toast').classList.add('show');toastTimer=setTimeout(()=>$('toast').classList.remove('show'),1800);}
-function flight(src,from,to,duration=420,rotation=0){
+// Card motions use physical card geometry, rather than scaled thumbnail approximations.
+function flight(src,from,to,duration=500,opts={}){
  if(!from||!to||reduced)return Promise.resolve();
- const im=document.createElement('img');im.className='flight';im.src=src;im.alt='';im.style.left=(from.left+from.width/2-26)+'px';im.style.top=(from.top+from.height/2-36)+'px';document.body.append(im);
- let dx=to.left+to.width/2-from.left-from.width/2,dy=to.top+to.height/2-from.top-from.height/2;
- const scale=r=>Math.max(.8,Math.min(4,Math.min(r.width/53,r.height/72)));
- const startScale=duration<=360?1.2:scale(from),endScale=duration<=360?1:scale(to);
- const a=im.animate([{transform:'translate(0,0) rotate(-7deg) scale('+startScale+')',opacity:1},{transform:'translate('+dx+'px,'+dy+'px) rotate('+rotation+'deg) scale('+endScale+')',opacity:1}],{duration,easing:'cubic-bezier(.2,.75,.22,1)',fill:'forwards'});
- return a.finished.catch(()=>{}).then(()=>im.remove());
+ const node=document.createElement('div');node.className='flight';node.setAttribute('aria-hidden','true');
+ const inner=document.createElement('div');inner.className='flight-inner';
+ const img=document.createElement('img');img.src=src;img.alt='';img.className='flight-face';inner.append(img);
+ if(opts.reveal){const face=document.createElement('img');face.src=opts.reveal;face.alt='';face.className='flight-face flip-face';inner.append(face);}
+ node.append(inner);document.body.append(node);
+ const ratio=825/1125, size=r=>Math.max(20,Math.min(r.width,r.height*ratio));
+ const w=size(from), h=w/ratio, targetW=size(to),scale=targetW/w;
+ const sx=from.left+from.width/2,sy=from.top+from.height/2,ex=to.left+to.width/2,ey=to.top+to.height/2;
+ const dx=ex-sx,dy=ey-sy, start=opts.startAngle??from.angle??0,end=opts.endAngle??to.angle??0;
+ const bend=opts.bend??Math.min(45,Math.max(12,Math.abs(dx)*.11));
+ const mid=(start+end)/2+(dx>0?7:-7);
+ node.style.cssText='left:'+(sx-w/2)+'px;top:'+(sy-h/2)+'px;width:'+w+'px;height:'+h+'px';
+ const animation=node.animate([
+   {transform:'translate(0px,0px) rotate('+start+'deg) scale(1)',filter:'drop-shadow(0px 2px 2px #251d3850)',offset:0},
+   {transform:'translate('+(dx*.48)+'px,'+(dy*.48-bend)+'px) rotate('+mid+'deg) scale('+((1+scale)/2*1.035)+')',filter:'drop-shadow(4px 13px 10px #251d3840)',offset:.48},
+   {transform:'translate('+(dx*.96)+'px,'+(dy*.96-3)+'px) rotate('+end+'deg) scale('+(scale*1.014)+')',filter:'drop-shadow(2px 5px 3px #251d3850)',offset:.9},
+   {transform:'translate('+dx+'px,'+dy+'px) rotate('+end+'deg) scale('+scale+')',filter:'drop-shadow(1px 2px 2px #251d3850)',offset:1}
+ ],{duration,easing:'cubic-bezier(.28,.65,.16,1)',fill:'forwards'});
+ if(opts.reveal)inner.animate([{transform:'rotateY(0deg)',offset:0},{transform:'rotateY(0deg)',offset:.30},{transform:'rotateY(180deg)',offset:.78},{transform:'rotateY(180deg)',offset:1}],{duration,easing:'ease-in-out',fill:'forwards'});
+ return animation.finished.catch(()=>{}).then(()=>node.remove());
 }
-const deckRect=i=>document.querySelector('#seat-'+i+' .deck-click .pile-card')?.getBoundingClientRect();
-const claimRect=i=>document.querySelector('#seat-'+i+' .claimed-pile .pile-card')?.getBoundingClientRect();
-const centerRect=()=>{let r=$('stack').getBoundingClientRect();return {left:r.left,top:r.top,width:r.width,height:Math.min(r.height,230)}};
-const handRect=()=>$('hand-area').getBoundingClientRect();
+function physicalRect(el,angle=0){
+ if(!el)return null;const r=el.getBoundingClientRect(),w=el.offsetWidth||r.width,h=el.offsetHeight||r.height;
+ return {left:r.left+r.width/2-w/2,top:r.top+r.height/2-h/2,width:w,height:h,angle};
+}
+const seatAngle=i=>[-10,10,-10,10][i];
+const deckRect=i=>physicalRect(document.querySelector('#seat-'+i+' .deck-click .pile-card'),seatAngle(i));
+const claimRect=i=>physicalRect(document.querySelector('#seat-'+i+' .claimed-pile .pile-card'),-seatAngle(i)*.6);
+function centerRect(card=null,index=0){
+ const {w,h,step}=dims(),r=$('stack').getBoundingClientRect(),pose=card?poseFor(card.uid,index,{w,h,step}):{left:0,top:0,angle:0};
+ return {left:r.left+pose.left,top:r.top+pose.top,width:w,height:h,angle:pose.angle};
+}
+const handRect=()=>physicalRect($('hand-area').querySelector('.hand-card,.hand-placeholder'))||$('hand-area').getBoundingClientRect();
 function renderSeats(){
+ // Explicit card layers create real-looking deck thickness. Artwork is never altered.
  $('seats').innerHTML=game.players.map((p,i)=>{
   let count=game.phase==='dealing'?game.dealt[i]:p.deck.length;
   let won=p.won[0],locked=game.phase!=='dealing'&&count===0&&game.turn!==i,activeSeat=game.turn===i&&!['dealing','over'].includes(game.phase);
-  return '<div id="seat-'+i+'" class="seat pos-'+i+(activeSeat?' active':'')+(locked?' out':'')+'" data-count="'+cfg.players+'" style="--avatar:'+avatars[i]+'"><div class="seat-header"><div class="avatar">'+(i===0?'Y':names[i][0])+'</div><div><div class="seat-name">'+names[i]+'</div><div class="seat-meta">'+(i===0?'Player 1':'Dojo AI '+i)+'</div></div><span class="seat-status">'+(activeSeat?'TURN':locked?'OUT':'')+'</span></div><div class="piles"><button aria-label="'+(i===0?'Draw top card':'AI deck')+'" class="pile deck-click" data-seat="'+i+'" '+(i!==0||!human()||busy||game.phase!=='ready'?'disabled':'')+'><span class="pile-card'+(count===0?' empty':'')+'">'+(count?'<img src="'+back+'" alt="Face-down deck">':'–')+'</span><span class="pile-label"><b>'+count+'</b> Deck</span></button><div class="pile claimed-pile"><span class="pile-card'+(!won?' empty':'')+'">'+(won?'<img src="'+won.image+'" alt="Face-up claimed card">':'★')+'</span><span class="pile-label"><b>'+p.won.length+'</b> Claimed</span></div></div></div>'
+  let deckDepth=Math.min(4,Math.max(0,count-1)),claimDepth=Math.min(3,Math.max(0,p.won.length-1));
+  const edges=n=>Array.from({length:n},(_,j)=>'<span class="card-edge" style="--depth:'+(n-j)+'"></span>').join('');
+  return '<div id="seat-'+i+'" class="seat pos-'+i+(activeSeat?' active':'')+(locked?' out':'')+'" data-count="'+cfg.players+'" style="--avatar:'+avatars[i]+';--deck-angle:'+seatAngle(i)+'deg;--claim-angle:'+(-seatAngle(i)*.6)+'deg"><div class="seat-header"><div class="avatar">'+(i===0?'Y':names[i][0])+'</div><div><div class="seat-name">'+names[i]+'</div><div class="seat-meta">'+(i===0?'Player 1':'Dojo AI '+i)+'</div></div><span class="seat-status">'+(activeSeat?'TURN':locked?'OUT':'')+'</span></div><div class="piles"><button aria-label="'+(i===0?'Draw top card':'AI deck')+'" class="pile deck-click" data-seat="'+i+'" '+(i!==0||!human()||busy||game.phase!=='ready'||!game.plan.remaining||!count?'disabled':'')+'><span class="pile-card'+(count===0?' empty':'')+'">'+(count?edges(deckDepth)+'<img src="'+back+'" alt="Face-down deck" draggable="false">':'–')+'</span><span class="pile-label"><b>'+count+'</b> Deck</span></button><div class="pile claimed-pile"><span class="pile-card'+(!won?' empty':'')+'">'+(won?edges(claimDepth)+'<img src="'+won.image+'" alt="Face-up claimed card" draggable="false">':'★')+'</span><span class="pile-label"><b>'+p.won.length+'</b> Claimed</span></div></div></div>'
  }).join('');
  document.querySelectorAll('.deck-click').forEach(b=>b.addEventListener('click',()=>drawCard()));
 }
-function dims(){let s=getComputedStyle(document.documentElement);return {w:parseFloat(s.getPropertyValue('--card-w')),h:parseFloat(s.getPropertyValue('--card-h')),step:parseFloat(s.getPropertyValue('--step'))}}
-function cellPos(c){let {w,h,step}=dims();return {x:w*[.196,.497,.799][c.c],y:h*(c.r===0?.567:.783)+Math.max(0,c.r-1)*step};}
+function dims(){let s=getComputedStyle(document.documentElement),w=parseFloat(s.getPropertyValue('--card-w')),h=w*1125/825;return {w,h,step:h*REVEAL_RATIO}}
+function cellPos(c){return visibleCellPoint(game.stack,c,dims());}
+function createStackCard(c){
+ const el=document.createElement('div');el.className='stack-card';el.dataset.uid=c.uid;
+ el.innerHTML='<img src="'+c.image+'" alt="'+(c.kind==='wild'?'Wild card, any matching color':c.rows.join(' / ')+' Driplets')+'" draggable="false">'+(c.kind==='wild'?[.196,.497,.799].map(x=>'<div class="wild-token W" style="left:'+(x*100)+'%;top:78.3%">W</div>').join(''):'');
+ return el;
+}
 function renderStack(){
- let stack=$('stack'), {h,step}=dims(),cards=game.stack;
+ const stack=$('stack'),d=dims(),cards=game.stack,offset=game.phase==='placing'?1:0;
  $('stack-count').textContent=cards.length+' card'+(cards.length!==1?'s':'');
+ stack.style.height=d.h+d.step*Math.max(0,cards.length-1+offset)+'px';
+ stack.style.setProperty('--stack-w',d.w+'px');stack.style.setProperty('--stack-h',d.h+'px');
+ let old=new Map([...stack.querySelectorAll('.stack-card')].map(el=>[+el.dataset.uid,el]));
+ // Retain surviving DOM nodes so old cards slide down on placement and settle up after claims.
+ for(const [uid,el] of old)if(!cards.some(c=>c.uid===uid))el.remove();
+ let empty=stack.querySelector('.stack-empty');
  if(!cards.length){
-  stack.style.height=h+'px';stack.innerHTML='<div class="stack-empty">'+(game.phase==='dealing'?'<img class="master-deck" src="'+back+'" alt="Primary deck">Shuffling 72 cards…':'<strong>+</strong>Stack cards here')+'</div>';return;
+  if(!empty){empty=document.createElement('div');empty.className='stack-empty';stack.append(empty)}
+  const content=game.phase==='dealing'?'<img class="master-deck" src="'+back+'" alt="Primary deck">Shuffling 72 cards…':game.phase==='placing'?'<strong>+</strong>':game.plan?.kind==='rebuild'?'<strong>+</strong>Rebuild the stack':'<strong>+</strong>Stack cards here';
+  if(empty.innerHTML!==content)empty.innerHTML=content;
+ } else {empty?.remove()}
+ for(let i=cards.length-1;i>=0;i--){
+  const c=cards[i],p=poseFor(c.uid,i+offset,d),exist=old.get(c.uid),el=exist||createStackCard(c);
+  el.classList.toggle('newest',i+offset===0);
+  el.style.setProperty('--pose-x',p.left+'px');el.style.setProperty('--pose-y',p.top+'px');el.style.setProperty('--pose-angle',p.angle+'deg');
+  el.style.zIndex=100+cards.length-i;
+  if(!exist){el.classList.add('arriving');stack.append(el);requestAnimationFrame(()=>el.classList.remove('arriving'));}
  }
- stack.style.height=h+step*(cards.length-1)+'px';
- let html='';
- // Oldest card is painted first so that the newest physically overlaps older cards.
- for(let i=cards.length-1;i>=0;i--){const c=cards[i];html+='<div class="stack-card '+(i===0?'newest':'')+'" data-uid="'+c.uid+'" style="top:'+(i*step)+'px;z-index:'+(100+cards.length-i)+'"><img src="'+c.image+'" alt="'+c.rows.join(' / ')+' Driplets" draggable="false">'+(c.kind==='wild'?'<div class="wild-token '+c.rows[1][1]+'" style="top:78.3%">WILD</div>':'')+'</div>'}
- visibleRows(cards).flat().filter(c=>c.color!=='.').forEach(c=>{let pos=cellPos(c);html+='<button class="card-cell" data-r="'+c.r+'" data-c="'+c.c+'" style="left:'+pos.x+'px;top:'+pos.y+'px" aria-label="'+label(c.color)+' Driplet, row '+(c.r+1)+', column '+(c.c+1)+'" '+(!interactive()?'disabled':'')+'></button>'});
- stack.innerHTML=html;paintPath();
+ // Rebuild only transparent input targets. They use the same card transform as the art.
+ stack.querySelectorAll('.card-cell,.connector').forEach(el=>el.remove());
+ if(offset===0){
+  visibleRows(cards).flat().filter(c=>c.color!=='.').forEach(c=>{
+   const pos=cellPos(c),btn=document.createElement('button');btn.className='card-cell';btn.dataset.r=c.r;btn.dataset.c=c.c;btn.dataset.color=c.color;
+   btn.style.left=pos.x+'px';btn.style.top=pos.y+'px';btn.setAttribute('aria-label',(c.color===WILD?'Wild match position':label(c.color)+' Driplet')+', row '+(c.r+1)+', column '+(c.c+1));btn.disabled=!interactive();stack.append(btn);
+  });
+ }
+ paintPath();
 }
 function paintPath(){
  let selected=new Map(path.map((p,i)=>[key(p),i+1]));
@@ -56,15 +107,15 @@ function paintPath(){
  $('stack').querySelectorAll('.connector').forEach(x=>x.remove());
  for(let i=1;i<path.length;i++){
   let a=cellPos(path[i-1]),b=cellPos(path[i]),dx=b.x-a.x,dy=b.y-a.y,line=document.createElement('div');
-  line.className='connector';line.style.cssText='left:'+a.x+'px;top:'+(a.y-3)+'px;width:'+Math.hypot(dx,dy)+'px;transform:rotate('+Math.atan2(dy,dx)+'rad)';$('stack').append(line);
+  line.className='connector '+(path.find(c=>c.color!==WILD)?.color||WILD);line.style.cssText='left:'+a.x+'px;top:'+(a.y-3.5)+'px;width:'+Math.hypot(dx,dy)+'px;transform:rotate('+Math.atan2(dy,dx)+'rad)';$('stack').append(line);
  }
  $('selected-count').textContent=path.length?'('+path.length+')':'';
- $('claim').disabled=!interactive()||path.length<3;
+ $('claim').disabled=!interactive()||!validate(game.stack,path);
  $('clear').hidden=!interactive()||path.length===0;
 }
 function logRender(){
  $('activity-count').textContent=game.logs.length+' set'+(game.logs.length!==1?'s':'');
- $('log').innerHTML=game.logs.length?game.logs.slice(0,18).map(x=>'<div class="log-item"><i class="rule-pip '+x.color+'"></i><div><strong>'+names[x.player]+'</strong> claimed '+x.count+' card'+(x.count===1?'':'s')+'<br><small>'+x.length+' '+label(x.color)+' Driplets</small></div></div>').join(''):'<div class="empty-log">The dojo is waiting for its first match.</div>';
+ $('log').innerHTML=game.logs.length?game.logs.slice(0,18).map(x=>'<div class="log-item"><i class="rule-pip '+x.color+'"></i><div><strong>'+names[x.player]+'</strong> claimed '+x.count+' card'+(x.count===1?'':'s')+'<br><small>'+x.length+' '+label(x.color)+' match'+(x.wilds?' · '+x.wilds+' wild':'')+'</small></div></div>').join(''):'<div class="empty-log">The dojo is waiting for its first match.</div>';
 }
 function render(){
  if(!game)return;
@@ -72,59 +123,70 @@ function render(){
  $('round').textContent=game.round;$('remaining').textContent=game.players.reduce((s,p)=>s+p.deck.length,0)+' cards remaining';
  renderSeats();renderStack();logRender();
  let t='',sub='',head='',desc='',step='',button='',enabled=false,phase=game.phase;
- let who=human()?'You':names[game.turn];
+ let who=human()?'You':names[game.turn],base=baseInProgress(game.plan),left=game.plan?.remaining||0;
  if(phase==='dealing'){t='Setting the dojo';sub='Shuffling and dealing';step='GET READY';head='Dealing the cards';desc='Each player receives an equal face-down deck.';button='Dealing…'}
  else if(phase==='opening'){t='Your opening turn';sub='First card to the center';step='OPENING TURN';head='Opening the stack';desc='Your first blind draw establishes the stack.';button='Stacking…'}
  else if(phase==='over'){t='Round complete';sub='All available draws played';step='ROUND COMPLETE';head='The final score';desc='The player who claimed the most cards wins.';button='View results';enabled=true}
- else if(!human()){t=who+'’s turn';sub=phase==='held'?'Revealed a card':phase==='review'?'Checking the stack':phase==='claiming'?'Claiming a set':'Watching the stack';step='AI TURN';head=who+' is playing';desc='Watch the AI draw, stack and claim sets.';button='Please wait…'}
- else if(phase==='ready'){t='Your turn';sub=game.opening?'Play the second opening card':cfg.mode==='easy'?'Draw from your deck':'Check for an abandoned match';step='YOUR TURN · ACTION 1';head='Draw blind';desc=cfg.mode==='easy'?'Reveal the top card of your face-down deck.':'Spot a match left behind, or draw your next card.';button='Draw card';enabled=!busy&&active().deck.length>0}
- else if(phase==='drawing'){t='Your turn';sub='Drawing from your deck';step='YOUR TURN · ACTION 1';head='Drawing…';desc='Revealing the top card of your face-down deck.';button='Please wait…'}
- else if(phase==='held'){t='Your turn';sub='Card revealed';step='YOUR TURN · ACTION 2';head='Stack your card';desc='Place it above the last card, leaving the lower Driplets visible.';button='Stack card';enabled=!busy}
- else if(phase==='review'){t='Your turn';sub=cfg.mode==='easy'?'Checking for a match':'Find a same-color line';step='CLAIM YOUR SET';head=cfg.mode==='easy'?'Checking matches':'Connect the Driplets';desc=cfg.mode==='easy'?'The dojo checks all visible rows.':'Drag or tap 3+ same-color Driplets in a straight line, then claim.';button=cfg.mode==='easy'?'Matching…':'Pass turn';enabled=!busy&&cfg.mode!=='easy'}
- else if(phase==='claiming'){t='Match!';sub='Cards move to your claimed pile';step='SET CLAIMED';head='Nice connection!';desc='Claimed cards are yours. Draw again to continue your turn.';button='Claiming…'}
+ else if(!human()){t=who+'’s turn';sub=phase==='claiming'?'Claiming a set':base?'Rebuilding • '+left+' card'+(left===1?'':'s')+' left':phase==='held'?'Revealed a card':phase==='review'?'Checking the stack':'Watching the stack';step='AI TURN';head=base?who+' is rebuilding':who+' is playing';desc=base?'The same player places the required cards before checking for a new set.':'Watch the AI draw, stack and claim sets.';button='Please wait…'}
+ else if(phase==='ready'){
+  t='Your turn';step='YOUR TURN · DRAW';button='Draw card';enabled=!busy&&left>0&&active().deck.length>0;
+  if(base){sub=(game.plan.kind==='opening'?'Opening':'Rebuild')+' • '+left+' card'+(left===1?'':'s')+' left';step=game.plan.kind==='opening'?'OPENING STACK':'STACK RESET';head=game.plan.kind==='opening'?'Complete the opening':'Rebuild the stack';desc=left===2?'Draw and place two new cards. Then check for another combo.':'Draw and place '+(active().deck.length===1?'your last available card':'one more card')+' before evaluating the set.';}
+  else if(game.plan?.kind==='bonus'){sub='Bonus draw';step='COMBO BONUS';head='Your turn continues';desc='Draw and stack another card before claiming again.';}
+  else {sub=game.plan?.preclaim&&cfg.mode!=='easy'?'Check for an abandoned match':'Draw from your deck';head='Draw blind';desc=game.plan?.preclaim&&cfg.mode!=='easy'?'Spot a match left behind, or draw your next card.':'Reveal the top card of your face-down deck.';}
+ }
+ else if(phase==='drawing'){t='Your turn';sub=base?'Rebuilding the stack':'Drawing from your deck';step=base?'STACK RESET · DRAW':'YOUR TURN · DRAW';head='Drawing…';desc='Revealing the top card of your face-down deck.';button='Please wait…'}
+ else if(phase==='held'){t='Your turn';sub=base?'Rebuild • '+left+' card'+(left===1?'':'s')+' left':'Card revealed';step=base?'STACK RESET · PLACE':'YOUR TURN · PLACE';head='Stack your card';desc='Drag your card onto the stack, tap it, or use Stack card.';button='Stack card';enabled=!busy}
+ else if(phase==='review'){t='Your turn';sub=cfg.mode==='easy'?'Checking for a match':'Find a same-color line';step='CLAIM YOUR SET';head=cfg.mode==='easy'?'Checking matches':'Connect the Driplets';desc=cfg.mode==='easy'?'The dojo checks all visible rows.':'Connect 3+ in a straight line. Wilds need two matching Driplets.';button=cfg.mode==='easy'?'Matching…':'Pass turn';enabled=!busy&&cfg.mode!=='easy'}
+ else if(phase==='claiming'){t='Match!';sub='Cards move to your claimed pile';step='SET CLAIMED';head='Nice connection!';desc='Claimed cards are yours. Your turn continues if you have cards left.';button='Claiming…'}
  else {t='Your turn';sub='Card in motion';step='YOUR TURN';head='Stacking…';desc='Watch the new card overlap the stack.';button='Please wait…'}
  $('turn-title').textContent=t;$('turn-subtitle').textContent=sub;$('turn-light').style.background=phase==='over'?'#aaa':human()?'#f5db30':'#80abd5';
  $('step-label').textContent=step;$('action-title').textContent=head;$('action-desc').textContent=desc;$('primary').textContent=button;$('primary').disabled=!enabled;
  $('claim').hidden=cfg.mode==='easy';$('mini-rules').style.display=cfg.mode==='easy'?'flex':'flex';
- $('hand-area').innerHTML=game.held?'<img class="hand-img" src="'+game.held.image+'" alt="Revealed card"><div class="hand-info"><b>'+who+' drew</b>'+(game.held.kind==='wild'?label(game.held.rows[1][1])+' wild card':'Ready to stack')+'</div>':'<div class="hand-placeholder"><span>?</span><small>YOUR DRAW</small></div>';
- $('stack-foot').textContent=game.stack.length>5?'Scroll the stack to see older Driplets.':cfg.mode==='easy'?'Automatic matches across visible Driplets.':'Drag or tap connected Driplets to claim.';
+ const holdable=game.held&&human()&&phase==='held'&&!busy;
+ $('hand-area').innerHTML=game.held?'<button class="hand-card'+(phase==='placing'?' in-flight':'')+'" aria-label="Place revealed card on stack" '+(!holdable?'disabled':'')+'><img class="hand-img" src="'+game.held.image+'" alt="Revealed card" draggable="false"></button><div class="hand-info"><b>'+who+' drew</b>'+(game.held.kind==='wild'?'Wild · matches any color':holdable?'Drag to stack or tap card':'Ready to stack')+'</div>':'<div class="hand-placeholder"><span>?</span><small>YOUR DRAW</small></div>';
+ $('hand-area').classList.toggle('can-stack',!!holdable);
+ $('stack-foot').textContent=base?'Place '+left+' more card'+(left===1?'':'s')+' before checking the set.':game.stack.length>5?'Scroll the stack to see older Driplets.':cfg.mode==='easy'?'Automatic matches across visible Driplets.':'Drag or tap connected Driplets to claim.';
  paintPath();
 }
 async function startGame(){
- let e=++epoch;clearTimeout(aiTimer);clearTimeout(toastTimer);$('toast').classList.remove('show');document.querySelectorAll('.flight').forEach(x=>x.remove());
+ let e=++epoch;clearTimeout(aiTimer);clearTimeout(toastTimer);$('toast').classList.remove('show');cancelHandDrag();document.querySelectorAll('.flight').forEach(x=>x.remove());$('stack').replaceChildren();
  cfg={...draft};path=[];pointer=false;busy=true;
  let decks=deal(cfg.players);
- game={players:decks.map(deck=>({deck,won:[]})),stack:[],turn:0,round:1,phase:'dealing',dealt:Array(cfg.players).fill(0),held:null,opening:true,logs:[]};
+ game={players:decks.map(deck=>({deck,won:[]})),stack:[],turn:0,round:1,phase:'dealing',dealt:Array(cfg.players).fill(0),held:null,plan:turnPlan(0,decks[0].length,{opening:true}),logs:[]};
  $('setup-modal').hidden=true;$('result-modal').hidden=true;render();$('stack-scroll').scrollTop=0;
  await nap(240);if(e!==epoch)return;
- let from=centerRect(),targets=game.players.map((_,i)=>deckRect(i)),animations=[];
+ let from=physicalRect(document.querySelector('.master-deck'),-6)||centerRect(),targets=game.players.map((_,i)=>deckRect(i)),animations=[];
  for(let i=0;i<72;i++){
    if(e!==epoch)return;
-   let p=i%cfg.players;game.dealt[p]++;animations.push(flight(back,from,targets[p],360,((p%2)*2-1)*6));
-   if(i%cfg.players===cfg.players-1)renderSeats();
-   if(!reduced)await nap(17);
+   let p=i%cfg.players;animations.push(flight(back,from,targets[p],360+(i%4)*16,{bend:22,startAngle:-6,endAngle:seatAngle(p)}).then(()=>{if(e===epoch){game.dealt[p]++;renderSeats()}}));
+   if(!reduced)await nap(20);
  }
  await Promise.all(animations);if(e!==epoch)return;
  // The first player places one opening card automatically; they manually draw and stack the second.
  game.phase='opening';render();let first=active().deck.pop();let f=deckRect(0);
- await flight(back,f,centerRect(),420);if(e!==epoch)return;
- game.stack.unshift(first);ping();game.phase='ready';busy=false;render();toast('Your opening card is on the stack!');
+ await flight(back,f,centerRect(first),540,{reveal:first.image});if(e!==epoch)return;
+ game.stack.unshift(first);game.plan=placedCard(game.plan);ping();game.phase='ready';busy=false;render();toast('Place one more card to open the stack!');
 }
 async function drawCard(){
- if(!game||busy||game.phase!=='ready'||!active().deck.length)return;
+ if(!game||busy||game.phase!=='ready'||!game.plan.remaining||!active().deck.length)return;
  let e=epoch,p=game.turn,from=deckRect(p),card=active().deck.pop();
  busy=true;path=[];game.phase='drawing';render();
  // The only displayed image during the draw is the card back.
- await flight(back,from,handRect(),420);if(e!==epoch)return;
+ await flight(back,from,handRect(),510,{reveal:card.image});if(e!==epoch)return;
  game.held=card;game.phase='held';busy=false;ping();render();
  if(!human()){await nap(480);if(e===epoch&&game.phase==='held'&&!human())await placeCard();}
 }
-async function placeCard(){
+async function placeCard(dragOrigin=null){
  if(!game||busy||game.phase!=='held'||!game.held)return;
- let e=epoch,card=game.held,from=handRect();busy=true;game.phase='placing';path=[];render();
- $('stack-scroll').scrollTop=0;
- await flight(card.image,from,centerRect(),460,0);if(e!==epoch)return;
- game.stack.unshift(card);game.held=null;game.opening=false;game.phase='review';busy=false;render();ping();
+ let e=epoch,card=game.held,from=dragOrigin||handRect();busy=true;game.phase='placing';path=[];
+ $('stack-scroll').scrollTop=0;render();
+ await flight(card.image,from,centerRect(card),reduced?1:500,{bend:dragOrigin?10:38});if(e!==epoch)return;
+ game.stack.unshift(card);game.held=null;game.plan=placedCard(game.plan);busy=false;ping();
+ // Do not review, claim, pass, or change seats midway through a two-card rebuild.
+ if(game.plan.remaining>0){
+  game.phase='ready';render();toast('One more card to complete the base.');if(!human())scheduleAI();return;
+ }
+ game.phase='review';render();
  if(cfg.mode==='easy'){
    busy=true;await nap(180);if(e!==epoch)return;busy=false;
    let m=combos(game.stack)[0];if(m){await claimSequence(m,true);return}
@@ -132,9 +194,9 @@ async function placeCard(){
  } else if(!human()){await nap(480);if(e!==epoch)return;await aiReview();}
 }
 async function claimSequence(seq,automatic=false){
- if(!game||busy||!['ready','review'].includes(game.phase))return;
+ if(!game||busy||!mayClaim(game.plan,game.phase))return;
  let result=claim(game.stack,seq);
- if(!result){toast('Not a valid line. Connect 3+ adjacent Driplets of one color.');return}
+ if(!result){toast('Connect 3+ adjacent positions with at least two matching Driplets.');return}
  let e=epoch,p=game.turn;busy=true;game.phase='claiming';path=[];render();
  // AI and Easy show the actual traced path before the cards leave the stack.
  for(const c of seq){
@@ -143,12 +205,18 @@ async function claimSequence(seq,automatic=false){
  let firstCard=seq[0]?cellPos(seq[0]):{y:0};$('stack-scroll').scrollTo({top:Math.max(0,firstCard.y-130),behavior:'auto'});
  await nap(260);if(e!==epoch)return;ping('claim');toast(names[p]+' claimed '+result.won.length+' card'+(result.won.length===1?'!':'s!'));
  let target=claimRect(p);
- let flights=result.won.map((c,i)=>{let el=document.querySelector('[data-uid="'+c.uid+'"]');el?.classList.add('claimed');return flight(c.image,el?.getBoundingClientRect()||centerRect(),target,420+i*45,12)});
+ // Pick up each original physical card in order, then let the survivors settle together.
+ let flights=result.won.map(async(c,i)=>{let el=document.querySelector('[data-uid="'+c.uid+'"]');let from=physicalRect(el,poseFor(c.uid,game.stack.findIndex(x=>x.uid===c.uid),dims()).angle)||centerRect(c);await nap(i*80);if(e!==epoch)return;el?.classList.add('lifting');return flight(c.image,from,target,450+i*36,{bend:30+i*7});});
  await Promise.all(flights);if(e!==epoch)return;
- game.players[p].won.unshift(...result.won);game.stack=result.remaining;game.logs.unshift({player:p,color:result.color,count:result.won.length,length:seq.length});
- path=[];game.phase='ready';busy=false;render();$('stack-scroll').scrollTop=0;
+ game.players[p].won.unshift(...result.won);game.stack=result.remaining;game.logs.unshift({player:p,color:result.color,count:result.won.length,length:seq.length,wilds:result.wildCount});
+ game.plan=turnPlan(game.stack.length,active().deck.length,{afterClaim:true});
+ path=[];game.phase='ready';busy=true;render();$('stack-scroll').scrollTop=0;
+ await nap(440);if(e!==epoch)return;busy=false;render();
  if(!active().deck.length){await nap(250);if(e===epoch)nextTurn();}
- else if(!human())scheduleAI();
+ else {
+  toast(game.plan.kind==='rebuild'?(human()?'Stack cleared! Draw '+game.plan.remaining+' new card'+(game.plan.remaining===1?'':'s')+'.':names[p]+' cleared the stack and rebuilds!'):(human()?'Combo bonus! Draw another card.':names[p]+' earns another draw!'));
+  if(!human())scheduleAI();
+ }
 }
 function nextTurn(){
  if(!game||busy||game.phase==='over')return;
@@ -156,13 +224,13 @@ function nextTurn(){
  if(!game.players.some(p=>p.deck.length)){finish();return}
  let n=(game.turn+1)%cfg.players;
  while(!game.players[n].deck.length)n=(n+1)%cfg.players;
- game.turn=n;game.phase='ready';render();$('stack-scroll').scrollTop=0;
+ game.turn=n;game.plan=turnPlan(game.stack.length,active().deck.length);game.phase='ready';render();$('stack-scroll').scrollTop=0;
  if(!human())scheduleAI();else toast('Your turn!');
 }
 function scheduleAI(){clearTimeout(aiTimer);let e=epoch;aiTimer=setTimeout(()=>{if(e===epoch&&!human()&&game.phase==='ready'&&!busy)aiStart()},reduced?80:600)}
 function aware(){return cfg.mode!=='normal'||Math.random()<.75}
 async function aiStart(){
- let m=combos(game.stack)[0];
+ let m=mayClaim(game.plan,'ready')?combos(game.stack)[0]:null;
  if(m&&aware()){await claimSequence(m,true);return}
  if(active().deck.length)await drawCard();else nextTurn();
 }
@@ -187,23 +255,66 @@ function selectCell(r,c,drag=false){
  if(path.some(p=>key(p)===key(cell)))return;
  if(!end){path=[cell];paintPath();return}
  let dr=cell.r-end.r,dc=cell.c-end.c;
- if(cell.color!==end.color||Math.abs(dr)>1||Math.abs(dc)>1||(path.length>1&&(dr!==end.r-prev.r||dc!==end.c-prev.c))){
+ if(!compatibleCells([...path,cell])||Math.abs(dr)>1||Math.abs(dc)>1||(path.length>1&&(dr!==end.r-prev.r||dc!==end.c-prev.c))){
   if(!drag){path=[cell];paintPath();}return;
  }
  path.push(cell);paintPath();
 }
 const getCell=t=>t?.closest('.card-cell');
+function traceAt(x,y){
+ const target=getCell(document.elementFromPoint(x,y));if(target)selectCell(+target.dataset.r,+target.dataset.c,true);
+}
 $('stack').addEventListener('pointerdown',e=>{
  let target=getCell(e.target);if(!target||!interactive())return;
- e.preventDefault();pointer=true;moved=false;
+ e.preventDefault();pointer=true;lastPointer={x:e.clientX,y:e.clientY};
  selectCell(+target.dataset.r,+target.dataset.c,false);
  $('stack').setPointerCapture?.(e.pointerId);
 });
 $('stack').addEventListener('pointermove',e=>{
- if(!pointer||!interactive())return;let target=getCell(document.elementFromPoint(e.clientX,e.clientY));if(target){moved=true;selectCell(+target.dataset.r,+target.dataset.c,true)}
+ if(!pointer||!interactive())return;
+ for(const sample of e.getCoalescedEvents?.().length?e.getCoalescedEvents():[e]){
+  let now={x:sample.clientX,y:sample.clientY},prev=lastPointer||now;
+  let steps=Math.max(1,Math.ceil(Math.hypot(now.x-prev.x,now.y-prev.y)/8));
+  for(let i=1;i<=steps;i++)traceAt(prev.x+(now.x-prev.x)*i/steps,prev.y+(now.y-prev.y)*i/steps);
+  lastPointer=now;
+ }
 });
-for(const ev of ['pointerup','pointercancel','lostpointercapture'])$('stack').addEventListener(ev,()=>{pointer=false});
+for(const ev of ['pointerup','pointercancel','lostpointercapture'])$('stack').addEventListener(ev,()=>{pointer=false;lastPointer=null});
 $('stack').addEventListener('click',e=>{let t=getCell(e.target);if(t&&e.detail===0)selectCell(+t.dataset.r,+t.dataset.c,false)});
+function canPlace(){return game&&human()&&!busy&&game.phase==='held'&&game.held}
+function isDropZone(x,y){
+ let r=document.querySelector('.stack-zone').getBoundingClientRect();
+ return x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom;
+}
+function cancelHandDrag(){
+ if(handDrag?.ghost)handDrag.ghost.remove();
+ handDrag?.button?.classList.remove('is-dragging');
+ document.querySelector('.stack-zone')?.classList.remove('drop-ready','drop-hover');
+ handDrag=null;
+}
+$('hand-area').addEventListener('pointerdown',e=>{
+ const b=e.target.closest('.hand-card');if(!b||!canPlace()||e.button!==0)return;
+ handDrag={button:b,id:e.pointerId,x:e.clientX,y:e.clientY,from:physicalRect(b),ghost:null};b.setPointerCapture?.(e.pointerId);
+ e.preventDefault();
+});
+$('hand-area').addEventListener('pointermove',e=>{
+ const d=handDrag;if(!d||d.id!==e.pointerId||!canPlace())return;
+ if(!d.ghost&&Math.hypot(e.clientX-d.x,e.clientY-d.y)>7){
+   let g=document.createElement('img');g.className='drag-card';g.src=game.held.image;g.alt='';g.style.width=d.from.width+'px';g.style.height=d.from.height+'px';document.body.append(g);
+   d.ghost=g;d.button.classList.add('is-dragging');document.querySelector('.stack-zone').classList.add('drop-ready');
+ }
+ if(d.ghost){d.ghost.style.left=e.clientX+'px';d.ghost.style.top=e.clientY+'px';document.querySelector('.stack-zone').classList.toggle('drop-hover',isDropZone(e.clientX,e.clientY));}
+});
+$('hand-area').addEventListener('pointerup',e=>{
+ const d=handDrag;if(!d||d.id!==e.pointerId)return;
+ let dragged=!!d.ghost,valid=dragged&&isDropZone(e.clientX,e.clientY),origin=valid?physicalRect(d.ghost,-5):null;
+ cancelHandDrag();
+ if(!canPlace())return;
+ if(!dragged||valid)placeCard(origin);else toast('Drop the card on the center stack.');
+});
+$('hand-area').addEventListener('pointercancel',cancelHandDrag);
+$('hand-area').addEventListener('lostpointercapture',cancelHandDrag);
+$('hand-area').addEventListener('click',e=>{if(e.detail===0&&e.target.closest('.hand-card')&&canPlace())placeCard()});
 $('primary').onclick=()=>{
  if(!game||busy)return;
  if(game.phase==='over'){$('result-modal').hidden=false;return}
@@ -220,6 +331,6 @@ document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>$(b.dataset.c
 document.querySelectorAll('[data-players]').forEach(b=>b.onclick=()=>{draft.players=+b.dataset.players;document.querySelectorAll('[data-players]').forEach(x=>x.classList.toggle('chosen',x===b))});
 document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{draft.mode=b.dataset.mode;document.querySelectorAll('[data-mode]').forEach(x=>x.classList.toggle('chosen',x===b))});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){for(let id of ['help-modal','setup-modal','result-modal'])if(!$(id).hidden){$(id).hidden=true;return}}});
-window.addEventListener('resize',()=>{if(game)renderStack()});
+window.addEventListener('resize',()=>{cancelHandDrag();if(game)renderStack()});
 for(let c of CARDS){let i=new Image();i.src=c.image}
 startGame();
