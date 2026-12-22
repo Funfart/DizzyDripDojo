@@ -106,3 +106,7 @@
 .wild-token.W{width:20%;background:#fff9;border:2px solid #28232a;color:#28232a;text-shadow:none;box-shadow:0 2px 3px #37234755;font-weight:950;font-size:clamp(11px,1.5vw,16px);backdrop-filter:blur(2px)}
 .connector.W{background:#afa4f8}
 .card-cell[data-color="W"].selected{background:#f6f0ff45}
+
+/* v0.4: keep browser scroll anchoring from moving the newest card offscreen during stack shifts. */
+.stack-scroll{overflow-anchor:none}
+.stack-card{overflow:hidden}

@@ -1,7 +1,7 @@
 import {CARDS} from './cards.js';
 import {deal,visibleRows,combos,claim,validate,key,COLORS,WILD,compatibleCells} from './engine.js';
 import {turnPlan,placedCard,mayClaim,baseInProgress} from './turn.js';
-import {REVEAL_RATIO,poseFor,visibleCellPoint} from './layout.js';
+import {REVEAL_RATIO,poseFor,visibleCellPoint,COLUMN_CENTERS,ROW_CENTERS,scrollForRange} from './layout.js';
 
 const $=id=>document.getElementById(id), back='assets/back.png';
 const names=['You','Blue','Red','Yellow'], avatars=['#e7d831','#80abd5','#ed5d68','#e6d52c'];
@@ -67,7 +67,7 @@ function dims(){let s=getComputedStyle(document.documentElement),w=parseFloat(s.
 function cellPos(c){return visibleCellPoint(game.stack,c,dims());}
 function createStackCard(c){
  const el=document.createElement('div');el.className='stack-card';el.dataset.uid=c.uid;
- el.innerHTML='<img src="'+c.image+'" alt="'+(c.kind==='wild'?'Wild card, any matching color':c.rows.join(' / ')+' Driplets')+'" draggable="false">'+(c.kind==='wild'?[.196,.497,.799].map(x=>'<div class="wild-token W" style="left:'+(x*100)+'%;top:78.3%">W</div>').join(''):'');
+ el.innerHTML='<img src="'+c.image+'" alt="'+(c.kind==='wild'?'Wild card, any matching color':c.rows.join(' / ')+' Driplets')+'" draggable="false">'+(c.kind==='wild'?COLUMN_CENTERS.map(x=>'<div class="wild-token W" style="left:'+(x*100)+'%;top:'+(ROW_CENTERS[1]*100)+'%">W</div>').join(''):'');
  return el;
 }
 function renderStack(){
@@ -179,7 +179,7 @@ async function drawCard(){
 async function placeCard(dragOrigin=null){
  if(!game||busy||game.phase!=='held'||!game.held)return;
  let e=epoch,card=game.held,from=dragOrigin||handRect();busy=true;game.phase='placing';path=[];
- $('stack-scroll').scrollTop=0;render();
+ render();$('stack-scroll').scrollTop=0;
  await flight(card.image,from,centerRect(card),reduced?1:500,{bend:dragOrigin?10:38});if(e!==epoch)return;
  game.stack.unshift(card);game.held=null;game.plan=placedCard(game.plan);busy=false;ping();
  // Do not review, claim, pass, or change seats midway through a two-card rebuild.
@@ -202,7 +202,12 @@ async function claimSequence(seq,automatic=false){
  for(const c of seq){
   if(e!==epoch)return;path.push(c);paintPath();await nap(automatic?105:35);
  }
- let firstCard=seq[0]?cellPos(seq[0]):{y:0};$('stack-scroll').scrollTo({top:Math.max(0,firstCard.y-130),behavior:'auto'});
+ // Preserve the current view if all connected Driplets are already visible.
+ const viewport=$('stack-scroll'),stackRect=$('stack').getBoundingClientRect(),viewRect=viewport.getBoundingClientRect();
+ const stackTop=stackRect.top-viewRect.top+viewport.scrollTop-viewport.clientTop;
+ const positions=seq.map(c=>cellPos(c).y+stackTop),half=dims().h*.084;
+ const targetScroll=scrollForRange(viewport.scrollTop,viewport.clientHeight,Math.min(...positions)-half,Math.max(...positions)+half);
+ if(Math.abs(targetScroll-viewport.scrollTop)>1)viewport.scrollTo({top:targetScroll,behavior:'auto'});
  await nap(260);if(e!==epoch)return;ping('claim');toast(names[p]+' claimed '+result.won.length+' card'+(result.won.length===1?'!':'s!'));
  let target=claimRect(p);
  // Pick up each original physical card in order, then let the survivors settle together.
