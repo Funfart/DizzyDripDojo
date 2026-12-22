@@ -5,6 +5,9 @@ import {stackRowRefs} from './engine.js';
 export const FIRST_ROW_TOP = .43;
 export const SECOND_ROW_TOP = .64;
 export const REVEAL_RATIO = 1 - FIRST_ROW_TOP + .04;
+// Trio artwork has a single bottom character row. Preserve it, not the spirals.
+export const TRIO_REVEAL_RATIO = 1 - SECOND_ROW_TOP + .04;
+export const revealRatioFor = card => card.kind==='trio' ? TRIO_REVEAL_RATIO : REVEAL_RATIO;
 export const COLUMN_CENTERS = [.196,.497,.799];
 export const ROW_CENTERS = [.567,.783];
 // Keep the newest and next two complete character grids in view where possible.
@@ -17,19 +20,29 @@ export function fitStackWidth(preferred,availableHeight,availableWidth) {
 }
 // Keep slight paper variation while registering the three columns tightly.
 // Moving cards still use the animated flight and slide transitions.
-export function poseFor(uid,index,{w,h,step}) {
+export function poseFor(uid,index,{w,h,step},top=index*step) {
  const angle=((uid*37)%11-5)*.09;
  const dx=((uid*19)%9-4)*w*.001;
- return {left:dx,top:index*step,angle,w,h};
+ return {left:dx,top,angle,w,h};
+}
+// The offset is determined by the card BELOW, not the incoming card.
+// The preceding card's bottom edge must clear all of the underlying character art.
+export function stackPoses(stack,dims) {
+ let trioCount=0;
+ return stack.map((card,index)=>{
+  if(index&&revealRatioFor(card)===TRIO_REVEAL_RATIO)trioCount++;
+  const top=(index-trioCount)*dims.step+trioCount*dims.h*TRIO_REVEAL_RATIO;
+  return poseFor(card.uid,index,dims,top);
+ });
 }
 export function pointOnCard(pose,xFraction,yFraction) {
  const {left,top,angle,w,h}=pose,a=angle*Math.PI/180,x=(xFraction-.5)*w,y=(yFraction-.5)*h;
  return {x:left+w/2+x*Math.cos(a)-y*Math.sin(a),y:top+h/2+x*Math.sin(a)+y*Math.cos(a)};
 }
-export function visibleCellPoint(stack,cell,dims,refs=stackRowRefs(stack)) {
+export function visibleCellPoint(stack,cell,dims,refs=stackRowRefs(stack),poses=stackPoses(stack,dims)) {
  const ref=refs[cell.r];
  if(!ref||!stack[ref.index]||cell.c<0||cell.c>2)return null;
- return pointOnCard(poseFor(ref.uid,ref.index,dims),COLUMN_CENTERS[cell.c],ROW_CENTERS[ref.cardRow]);
+ return pointOnCard(poses[ref.index],COLUMN_CENTERS[cell.c],ROW_CENTERS[ref.cardRow]);
 }
 // Only move the scroll viewport if the selected artwork is actually outside it.
 // This keeps the newest card (including its first row and title) in view whenever possible.

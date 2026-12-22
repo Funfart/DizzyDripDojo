@@ -1,7 +1,7 @@
 import {CARDS} from './cards.js';
 import {deal,visibleRows,stackRowRefs,combos,claim,validate,key,COLORS,WILD,compatibleCells} from './engine.js';
 import {turnPlan,placedCard,mayClaim,baseInProgress} from './turn.js';
-import {REVEAL_RATIO,poseFor,visibleCellPoint,COLUMN_CENTERS,ROW_CENTERS,scrollForRange,fitStackWidth} from './layout.js';
+import {REVEAL_RATIO,poseFor,stackPoses,visibleCellPoint,COLUMN_CENTERS,ROW_CENTERS,scrollForRange,fitStackWidth} from './layout.js';
 
 const $=id=>document.getElementById(id), back='assets/back.png';
 const names=['You','Blue','Red','Yellow'], avatars=['#e7d831','#80abd5','#ed5d68','#e6d52c'];
@@ -63,7 +63,7 @@ function renderSeats(){
  }).join('');
  document.querySelectorAll('.deck-click').forEach(b=>b.addEventListener('click',()=>drawCard()));
 }
-let renderedDims=null, renderedRowRefs=[];
+let renderedDims=null, renderedRowRefs=[], renderedPoses=[];
 function measureDims(){
  const preferred=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--card-w'));
  const scroll=$('stack-scroll'),s=getComputedStyle(scroll);
@@ -74,7 +74,7 @@ function measureDims(){
  return {w,h,step:h*REVEAL_RATIO};
 }
 function dims(){return renderedDims||measureDims()}
-function cellPos(c){return visibleCellPoint(game.stack,c,dims(),renderedRowRefs);}
+function cellPos(c){return visibleCellPoint(game.stack,c,dims(),renderedRowRefs,renderedPoses);}
 
 function createStackCard(c){
  const el=document.createElement('div');el.className='stack-card';el.dataset.uid=c.uid;
@@ -84,8 +84,10 @@ function createStackCard(c){
 function renderStack(){
  const stack=$('stack'),d=renderedDims=measureDims(),cards=game.stack,offset=game.phase==='placing'?1:0;
  renderedRowRefs=stackRowRefs(cards);
+ // Reserve exactly the same mixed-card offsets during the incoming animation as after landing.
+ renderedPoses=stackPoses(offset?[game.held,...cards]:cards,d);
  $('stack-count').textContent=cards.length+' card'+(cards.length!==1?'s':'');
- stack.style.height=d.h+d.step*Math.max(0,cards.length-1+offset)+'px';
+ stack.style.height=(d.h+(renderedPoses.at(-1)?.top??0))+'px';
  stack.style.setProperty('--stack-w',d.w+'px');stack.style.setProperty('--stack-h',d.h+'px');
  let old=new Map([...stack.querySelectorAll('.stack-card')].map(el=>[+el.dataset.uid,el]));
  // Retain surviving DOM nodes so old cards slide down on placement and settle up after claims.
@@ -97,7 +99,7 @@ function renderStack(){
   if(empty.innerHTML!==content)empty.innerHTML=content;
  } else {empty?.remove()}
  for(let i=cards.length-1;i>=0;i--){
-  const c=cards[i],p=poseFor(c.uid,i+offset,d),exist=old.get(c.uid),el=exist||createStackCard(c);
+  const c=cards[i],p=renderedPoses[i+offset],exist=old.get(c.uid),el=exist||createStackCard(c);
   el.classList.toggle('newest',i+offset===0);
   el.style.setProperty('--pose-x',p.left+'px');el.style.setProperty('--pose-y',p.top+'px');el.style.setProperty('--pose-angle',p.angle+'deg');
   el.style.zIndex=100+cards.length-i;
@@ -157,7 +159,7 @@ function render(){
  const holdable=game.held&&human()&&phase==='held'&&!busy;
  $('hand-area').innerHTML=game.held?'<button class="hand-card'+(phase==='placing'?' in-flight':'')+'" aria-label="Place revealed card on stack" '+(!holdable?'disabled':'')+'><img class="hand-img" src="'+game.held.image+'" alt="Revealed card" draggable="false"></button><div class="hand-info"><b>'+who+' drew</b>'+(game.held.kind==='wild'?'Wild · matches any color':holdable?'Drag to stack or tap card':'Ready to stack')+'</div>':'<div class="hand-placeholder"><span>?</span><small>YOUR DRAW</small></div>';
  $('hand-area').classList.toggle('can-stack',!!holdable);
- $('stack-foot').textContent=base?'Place '+left+' more card'+(left===1?'':'s')+' before checking the set.':game.stack.length>3?'Scroll for both rows of older cards.':cfg.mode==='easy'?'Automatic matches across visible Driplets.':'Drag or tap connected Driplets to claim.';
+ $('stack-foot').textContent=base?'Place '+left+' more card'+(left===1?'':'s')+' before checking the set.':game.stack.length>3?'Scroll to see older Driplets.':cfg.mode==='easy'?'Automatic matches across visible Driplets.':'Drag or tap connected Driplets to claim.';
  paintPath();
 }
 async function startGame(){

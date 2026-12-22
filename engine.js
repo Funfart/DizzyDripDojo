@@ -14,12 +14,15 @@ export function deal(n,rng=Math.random) {
   return players;
 }
 // Stack order is newest first. Every printed 2×3 character grid stays exposed.
+// Trio faces contain just one actual character row, at the bottom of the artwork.
 // A wild is a single flexible match row, not six separate characters.
 export const WILD='W';
 export function stackRowRefs(stack) {
   return stack.flatMap((card,index)=>card.kind==='wild'
     ?[{index,cardRow:1,uid:card.uid,colors:'WWW'}]
-    :[0,1].map(cardRow=>({index,cardRow,uid:card.uid,colors:card.rows[cardRow]})));
+    :card.kind==='trio'
+      ?[{index,cardRow:1,uid:card.uid,colors:card.rows[0]}]
+      :[0,1].map(cardRow=>({index,cardRow,uid:card.uid,colors:card.rows[cardRow]})));
 }
 export function visibleRows(stack) {
   return stackRowRefs(stack).map(({uid,colors},r)=>[...colors].map((color,c)=>({r,c,color,uid})));

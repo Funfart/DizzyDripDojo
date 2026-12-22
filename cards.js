@@ -336,7 +336,6 @@ export const CARDS = [
     "id": "trio-1",
     "image": "assets/trio-1.png",
     "rows": [
-      "...",
       "YRB"
     ],
     "kind": "trio"
@@ -345,7 +344,6 @@ export const CARDS = [
     "id": "trio-2",
     "image": "assets/trio-2.png",
     "rows": [
-      "...",
       "RBY"
     ],
     "kind": "trio"
@@ -354,7 +352,6 @@ export const CARDS = [
     "id": "trio-3",
     "image": "assets/trio-3.png",
     "rows": [
-      "...",
       "BYR"
     ],
     "kind": "trio"
