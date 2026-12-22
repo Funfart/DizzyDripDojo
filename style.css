@@ -122,3 +122,6 @@
 .event-icon{display:grid;place-items:center;flex:none;width:22px;height:22px;border-radius:50%;background:#e3ddff;color:#493d8a;font-weight:900;font-size:16px}
 .event-icon.out-icon{background:#f5d4d4;color:#8e353e}
 @media(max-width:760px){.seat-status{font-size:8px;padding:2px 3px}.seat .deck-click .pile-card.empty{font-size:16px}}
+
+/* v0.8 color-locked Wild match markers */
+.wild-token.W.R{background:#ef4056;color:#fff}.wild-token.W.Y{background:#f5db30;color:#242629}.wild-token.W.B{background:#79a9d4;color:#242629}

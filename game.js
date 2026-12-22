@@ -1,5 +1,5 @@
 import {CARDS} from './cards.js';
-import {deal,visibleRows,stackRowRefs,combos,claim,validate,key,COLORS,WILD,compatibleCells} from './engine.js';
+import {deal,visibleRows,stackRowRefs,combos,claim,validate,key,COLORS,WILD,wildColorFor,cellMatchColor,compatibleCells} from './engine.js';
 import {availableCards,survivingSeats,recycleClaimed,completeTurn,noteAutomaticState} from './survival.js';
 import {turnPlan,placedCard,mayClaim,baseInProgress} from './turn.js';
 import {REVEAL_RATIO,poseFor,stackPoses,visibleCellPoint,COLUMN_CENTERS,ROW_CENTERS,scrollForRange,fitStackWidth} from './layout.js';
@@ -79,7 +79,7 @@ function cellPos(c){return visibleCellPoint(game.stack,c,dims(),renderedRowRefs,
 
 function createStackCard(c){
  const el=document.createElement('div');el.className='stack-card';el.dataset.uid=c.uid;
- el.innerHTML='<img src="'+c.image+'" alt="'+(c.kind==='wild'?'Wild card, any matching color':c.rows.join(' / ')+' Driplets')+'" draggable="false">'+(c.kind==='wild'?COLUMN_CENTERS.map(x=>'<div class="wild-token W" style="left:'+(x*100)+'%;top:'+(ROW_CENTERS[1]*100)+'%">W</div>').join(''):'');
+ el.innerHTML='<img src="'+c.image+'" alt="'+(c.kind==='wild'?label(wildColorFor(c))+' Wild card, matches '+label(wildColorFor(c)).toLowerCase()+' only':c.rows.join(' / ')+' Driplets')+'" draggable="false">'+(c.kind==='wild'?COLUMN_CENTERS.map(x=>'<div class="wild-token W '+wildColorFor(c)+'" style="left:'+(x*100)+'%;top:'+(ROW_CENTERS[1]*100)+'%">W</div>').join(''):'');
  return el;
 }
 function renderStack(){
@@ -110,8 +110,8 @@ function renderStack(){
  stack.querySelectorAll('.card-cell,.connector').forEach(el=>el.remove());
  if(offset===0){
   visibleRows(cards).flat().filter(c=>c.color!=='.').forEach(c=>{
-   const pos=cellPos(c),btn=document.createElement('button');btn.className='card-cell';btn.dataset.r=c.r;btn.dataset.c=c.c;btn.dataset.color=c.color;
-   btn.style.left=pos.x+'px';btn.style.top=pos.y+'px';btn.setAttribute('aria-label',(c.color===WILD?'Wild match position':label(c.color)+' Driplet')+', row '+(c.r+1)+', column '+(c.c+1));btn.disabled=!interactive();stack.append(btn);
+   const pos=cellPos(c),btn=document.createElement('button');btn.className='card-cell';btn.dataset.r=c.r;btn.dataset.c=c.c;btn.dataset.color=c.color;if(c.color===WILD)btn.dataset.wildColor=c.wildColor;
+   btn.style.left=pos.x+'px';btn.style.top=pos.y+'px';btn.setAttribute('aria-label',(c.color===WILD?label(c.wildColor)+' Wild match position':label(c.color)+' Driplet')+', row '+(c.r+1)+', column '+(c.c+1));btn.disabled=!interactive();stack.append(btn);
   });
  }
  paintPath();
@@ -122,7 +122,7 @@ function paintPath(){
  $('stack').querySelectorAll('.connector').forEach(x=>x.remove());
  for(let i=1;i<path.length;i++){
   let a=cellPos(path[i-1]),b=cellPos(path[i]),dx=b.x-a.x,dy=b.y-a.y,line=document.createElement('div');
-  line.className='connector '+(path.find(c=>c.color!==WILD)?.color||WILD);line.style.cssText='left:'+a.x+'px;top:'+(a.y-3.5)+'px;width:'+Math.hypot(dx,dy)+'px;transform:rotate('+Math.atan2(dy,dx)+'rad)';$('stack').append(line);
+  line.className='connector '+(cellMatchColor(path[0])||WILD);line.style.cssText='left:'+a.x+'px;top:'+(a.y-3.5)+'px;width:'+Math.hypot(dx,dy)+'px;transform:rotate('+Math.atan2(dy,dx)+'rad)';$('stack').append(line);
  }
  $('selected-count').textContent=path.length?'('+path.length+')':'';
  $('claim').disabled=!interactive()||!validate(game.stack,path);
@@ -153,7 +153,7 @@ function render(){
  }
  else if(phase==='drawing'){t='Your turn';sub=base?'Rebuilding the stack':'Drawing from your deck';step=base?'STACK RESET · DRAW':'YOUR TURN · DRAW';head='Drawing…';desc='Revealing the top card of your face-down deck.';button='Please wait…'}
  else if(phase==='held'){t='Your turn';sub=base?'Rebuild • '+left+' card'+(left===1?'':'s')+' left':'Card revealed';step=base?'STACK RESET · PLACE':'YOUR TURN · PLACE';head='Stack your card';desc='Drag your card onto the stack, tap it, or use Stack card.';button='Stack card';enabled=!busy}
- else if(phase==='review'){t='Your turn';sub=cfg.mode==='easy'?'Checking for a match':'Find a same-color line';step='CLAIM YOUR SET';head=cfg.mode==='easy'?'Checking matches':'Connect the Driplets';desc=cfg.mode==='easy'?'The dojo checks all visible rows.':available===0?'No cards left. Claim a valid set to stay in the game, or forfeit.':'Connect 3+ in a straight line. Wilds need two matching Driplets.';button=cfg.mode==='easy'?'Matching…':available===0?'Pass & forfeit':'Pass turn';enabled=!busy&&cfg.mode!=='easy'}
+ else if(phase==='review'){t='Your turn';sub=cfg.mode==='easy'?'Checking for a match':'Find a same-color line';step='CLAIM YOUR SET';head=cfg.mode==='easy'?'Checking matches':'Connect the Driplets';desc=cfg.mode==='easy'?'The dojo checks all visible rows.':available===0?'No cards left. Claim a valid set to stay in the game, or forfeit.':'Connect 3+ in a straight line. Wilds only match their own color.';button=cfg.mode==='easy'?'Matching…':available===0?'Pass & forfeit':'Pass turn';enabled=!busy&&cfg.mode!=='easy'}
  else if(phase==='claiming'){t='Match!';sub='Cards move to your claimed pile';step='SET CLAIMED';head='Nice connection!';desc='Claimed cards become your reserve. Your turn continues.';button='Claiming…'}
  else {t='Your turn';sub='Card in motion';step='YOUR TURN';head='Stacking…';desc='Watch the new card overlap the stack.';button='Please wait…'}
  if(phase==='ready'&&human()&&needsRecycle){sub='Deck empty · '+active().won.length+' in reserve';desc+=' Shuffle your claimed cards to draw.';}
@@ -161,7 +161,7 @@ function render(){
  $('step-label').textContent=step;$('action-title').textContent=head;$('action-desc').textContent=desc;$('primary').textContent=button;$('primary').disabled=!enabled;
  $('claim').hidden=cfg.mode==='easy';$('mini-rules').style.display=cfg.mode==='easy'?'flex':'flex';
  const holdable=game.held&&human()&&phase==='held'&&!busy;
- $('hand-area').innerHTML=game.held?'<button class="hand-card'+(phase==='placing'?' in-flight':'')+'" aria-label="Place revealed card on stack" '+(!holdable?'disabled':'')+'><img class="hand-img" src="'+game.held.image+'" alt="Revealed card" draggable="false"></button><div class="hand-info"><b>'+who+' drew</b>'+(game.held.kind==='wild'?'Wild · matches any color':holdable?'Drag to stack or tap card':'Ready to stack')+'</div>':'<div class="hand-placeholder"><span>?</span><small>YOUR DRAW</small></div>';
+ $('hand-area').innerHTML=game.held?'<button class="hand-card'+(phase==='placing'?' in-flight':'')+'" aria-label="Place revealed card on stack" '+(!holdable?'disabled':'')+'><img class="hand-img" src="'+game.held.image+'" alt="Revealed card" draggable="false"></button><div class="hand-info"><b>'+who+' drew</b>'+(game.held.kind==='wild'?label(wildColorFor(game.held))+' Wild · own color only':holdable?'Drag to stack or tap card':'Ready to stack')+'</div>':'<div class="hand-placeholder"><span>?</span><small>YOUR DRAW</small></div>';
  $('hand-area').classList.toggle('can-stack',!!holdable);
  $('stack-foot').textContent=base?'Place '+left+' more card'+(left===1?'':'s')+' before checking the set.':game.stack.length>3?'Scroll to see older Driplets.':cfg.mode==='easy'?'Automatic matches across visible Driplets.':'Drag or tap connected Driplets to claim.';
  paintPath();
